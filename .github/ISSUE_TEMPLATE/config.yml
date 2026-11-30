@@ -1,5 +1,0 @@
-blank_issues_enabled: true
-contact_links:
-  - name: Report a security vulnerability privately
-    url: https://github.com/daksh1403/judge-c2c/security
-    about: Use private vulnerability reporting when enabled; do not publish exploit details or credentials in an issue.

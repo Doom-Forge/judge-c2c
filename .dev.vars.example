@@ -1,19 +1,14 @@
-# Local GitHub App test mode. Default development supports public PR reviews.
-PREVIEW_TESTING=false
-DEMO_MODE=false
-ORG_NAME=Doom-Forge
-ADMIN_TOKEN=replace-with-random-secret-at-least-32-characters
-GITHUB_WEBHOOK_SECRET=replace-with-a-separate-random-secret
+# Copy to .dev.vars for local dev. Never commit real values.
+SUPER_ADMIN_TOKEN=change-me-long-random
+SESSION_SECRET=change-me-long-random
+SMTP_USER=technical@180dcvitc.org
+SMTP_PASSWORD=
+# GitHub App: doombot-180dc-judging
 GITHUB_APP_ID=
-# PKCS8 PEM with escaped newlines; never commit real keys.
-GITHUB_APP_PRIVATE_KEY=
-# Backend only. Configure through Wrangler secrets; never expose in browser assets.
-AI_PROVIDER=gemini
-CALLMISSED_MODEL=kimi-k2.6
-CALLMISSED_API_KEY=
-
-# Select AI_PROVIDER=gemini or groq; keys are backend-only secrets.
-GEMINI_MODEL=gemini-3.1-flash-lite
-GEMINI_API_KEY=
-GROQ_MODEL=openai/gpt-oss-120b
-GROQ_API_KEY=
+GITHUB_APP_CLIENT_ID=
+GITHUB_APP_CLIENT_SECRET=
+GITHUB_APP_PRIVATE_KEY=   # PKCS#8 PEM ("-----BEGIN PRIVATE KEY-----"), newlines as \n
+GITHUB_WEBHOOK_SECRET=
+GITHUB_INSTALLATION_ID=180469288
+# Dev only: print OTP codes to the console instead of emailing them
+DEV_PRINT_OTP=true
