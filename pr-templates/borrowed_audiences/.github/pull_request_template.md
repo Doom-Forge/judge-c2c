@@ -1,9 +1,12 @@
 <!--
-  DOOMFORGE PR FORM — fill every field marked (required).
+  DOOMFORGE PR FORM — fill every field marked (required). Sections marked
+  (required for the final PR) can be left empty on working PRs.
   DoomBot reads this form. PRs with empty required fields or unticked
   declarations are marked "Form incomplete" and cannot be submitted for
   final evaluation. Do not delete the headings or the hidden field markers.
 -->
+
+<img src="https://doombot.180dcvitc.org/icon-192.png" width="64" height="64" alt="DoomForge logo">
 
 ## 1. Team (required)
 - **Team code:** <!-- field:team_code --> 
@@ -33,7 +36,7 @@
 - **How audience overlap between creators is handled:** 
 - **Output file path for the final creator portfolio:** 
 
-## 6. ElevenLabs integration (required)
+## 6. ElevenLabs integration (required for the final PR)
 <!-- field:elevenlabs -->
 - **What it does in this product:** 
 - **File(s) where it is called:** 

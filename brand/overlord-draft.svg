@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="72%"><stop offset="0" stop-color="#1a2a10"/><stop offset=".55" stop-color="#0a0f0a"/><stop offset="1" stop-color="#030508"/></radialGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f1e6"/><stop offset=".35" stop-color="#b0b5a8"/><stop offset=".75" stop-color="#4a5344"/><stop offset="1" stop-color="#1b2118"/></linearGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3324"/><stop offset="1" stop-color="#0a0f0a"/></linearGradient>
+    <linearGradient id="lime" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2e401e"/><stop offset=".5" stop-color="#d4f59a"/><stop offset="1" stop-color="#2e401e"/></linearGradient>
+    <filter id="glow" x="-60%" y="-200%" width="220%" height="500%"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#000" flood-opacity=".75"/></filter>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#8bc34a" stroke-opacity=".06"/></pattern>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/><rect width="512" height="512" fill="url(#grid)"/>
+  <ellipse cx="256" cy="250" rx="200" ry="170" fill="#8bc34a" opacity=".10"/>
+
+  <g filter="url(#sh)">
+    <!-- forged crown: five blade-like spires rising from the helm -->
+    <path d="M150 168 L170 92 L196 150 L226 60 L256 138 L286 60 L316 150 L342 92 L362 168 Z" fill="url(#plate)" stroke="#0a0f0a" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M226 60 L256 138 L286 60" fill="none" stroke="#8bc34a" stroke-width="3" opacity=".8"/>
+    <!-- helm shell: wide brow tapering to a narrow chin -->
+    <path d="M132 176 Q256 140 380 176 L366 300 Q352 382 256 438 Q160 382 146 300 Z" fill="url(#plate)" stroke="#0a0f0a" stroke-width="6" stroke-linejoin="round"/>
+    <!-- dark face plane -->
+    <path d="M168 214 Q256 194 344 214 L334 300 Q318 362 256 400 Q194 362 178 300 Z" fill="url(#dark)"/>
+    <!-- crown band with emblem gem -->
+    <path d="M138 182 Q256 150 374 182 L370 204 Q256 174 142 204 Z" fill="#2e401e" stroke="#0a0f0a" stroke-width="3"/>
+    <path d="M256 160 L272 176 L256 192 L240 176 Z" fill="#b6e477" stroke="#0a0f0a" stroke-width="3"/>
+  </g>
+
+  <!-- single wrap-around visor of light -->
+  <path d="M182 254 Q256 238 330 254 L326 276 Q256 262 186 276 Z" fill="url(#lime)" filter="url(#glow)"/>
+  <!-- vertical forge seam down the face -->
+  <rect x="253" y="282" width="6" height="96" rx="3" fill="#8bc34a" opacity=".85"/>
+  <!-- cheek vents -->
+  <g stroke="#8bc34a" stroke-opacity=".45" stroke-width="4" stroke-linecap="round">
+    <path d="M200 304 L224 314"/><path d="M204 324 L228 332"/><path d="M312 304 L288 314"/><path d="M308 324 L284 332"/>
+  </g>
+  <!-- collar / gorget -->
+  <path d="M176 410 Q256 470 336 410 L360 460 Q256 506 152 460 Z" fill="url(#plate)" stroke="#0a0f0a" stroke-width="5" opacity=".95"/>
+</svg>

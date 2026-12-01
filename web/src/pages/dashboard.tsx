@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink, FileText, GitPullRequest, KeyRound, LayoutDashboard, Lock, LogOut, Menu, Trophy, Upload, X, XCircle } from "lucide-react";
+import { Ban, CheckCircle2, Copy, ExternalLink, FileText, GitPullRequest, KeyRound, LayoutDashboard, Link2, Lock, LogOut, Menu, Trophy, Upload, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, Brand, Chip, Empty, Section, Spinner, Stat, StatusChip } from "../components/ui";
@@ -9,7 +9,7 @@ type PR = { repo: string; number: number; title: string; url: string; state: str
 type TeamData = {
 	role: "lead" | "member";
 	githubLinked: boolean;
-	team: { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; has_password: number };
+	team: { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; member_sessions: number };
 	repos: string[];
 	org: string;
 	members: { login: string; role: string; linked_at: string }[];
@@ -103,7 +103,7 @@ function Shell({ children, onLogout, data, plain = false }: { children: ReactNod
 	if (plain) {
 		return (
 			<div className="min-h-full">
-				<header className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-8"><Brand small /><div className="w-32">{logoutBtn}</div></header>
+				<header className="sticky top-0 z-20 flex items-center justify-between border-b border-line bg-ink/85 px-4 py-3 backdrop-blur sm:px-8"><Brand small /><div className="w-36">{logoutBtn}</div></header>
 				<main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-8">{children}</main>
 			</div>
 		);
@@ -111,17 +111,18 @@ function Shell({ children, onLogout, data, plain = false }: { children: ReactNod
 	return (
 		<div className="flex min-h-full">
 			{open && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setOpen(false)} />}
-			<aside className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-panel p-4 transition-transform lg:static lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+			<aside className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-line bg-[linear-gradient(180deg,#0b100e,#050807)] p-5 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
 				<div className="flex items-center justify-between"><Brand small /><button className="lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X size={18} /></button></div>
-				<div className="mt-6 rounded-lg border border-line bg-raised p-3">
-					<div className="text-xs text-muted">{data?.team.code}</div>
-					<div className="truncate font-semibold">{data?.team.name}</div>
+				<div className="card mt-7 p-4">
+					<div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.25em] text-muted"><span>Unit {data?.team.code}</span><span className="flex items-center gap-1.5 text-forge"><span className="pulse-glow h-1.5 w-1.5 rounded-full bg-forge" />Online</span></div>
+					<div className="display mt-2 truncate text-xl font-semibold">{data?.team.name}</div>
 					<div className="mt-1 truncate font-mono text-xs text-forge">{data?.team.repo}</div>
 				</div>
-				<nav className="mt-6 flex-1 space-y-1" aria-label="Team navigation">
+				<div className="mt-7 font-mono text-[10px] uppercase tracking-[0.3em] text-muted">Command</div>
+				<nav className="mt-2 flex-1 space-y-1" aria-label="Team navigation">
 					{nav.map(([to, label, Icon]) => (
 						<NavLink key={to} to={to ? `/dashboard/${to}` : "/dashboard"} end onClick={() => setOpen(false)}
-							className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition ${isActive ? "bg-forge-soft font-medium text-forge" : "text-muted hover:bg-raised hover:text-text"}`}>
+							className={({ isActive }) => `display flex items-center gap-3 border-l-2 px-3 py-2.5 text-sm tracking-[0.12em] transition ${isActive ? "border-forge bg-[linear-gradient(90deg,#1ee68a26,transparent)] text-forge" : "border-transparent text-muted hover:border-line hover:bg-raised hover:text-text"}`}>
 							<Icon size={16} /> {label}
 						</NavLink>
 					))}
@@ -129,7 +130,7 @@ function Shell({ children, onLogout, data, plain = false }: { children: ReactNod
 				{logoutBtn}
 			</aside>
 			<div className="min-w-0 flex-1">
-				<header className="flex items-center gap-3 border-b border-line px-4 py-3 lg:hidden">
+				<header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-ink/85 px-4 py-3 backdrop-blur lg:hidden">
 					<button onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={20} /></button><Brand small />
 				</header>
 				<main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-8">{children}</main>
@@ -150,9 +151,9 @@ function RepoPicker({ data, onDone }: { data: TeamData; onDone: () => void }) {
 	return (
 		<>
 			<div>
-				<p className="text-sm text-muted">Welcome, {data.team.lead_name} · {data.team.name}</p>
-				<h1 className="mt-1 text-2xl font-semibold tracking-tight">Choose your team's challenge repository</h1>
-				<p className="mt-2 text-sm text-muted">Your team will contribute only to this repository. This choice is final — only organizers can change it.</p>
+				<p className="font-mono text-xs uppercase tracking-[0.25em] text-forge">Welcome, {data.team.lead_name} · {data.team.name}</p>
+				<h1 className="display metal-text mt-2 text-4xl font-bold">Choose your battleground</h1>
+				<p className="mt-2 text-sm text-muted">Pick your team's challenge repository. Your team will contribute only to this repository. This choice is final. Only organizers can change it.</p>
 			</div>
 			{error && <Alert>{error}</Alert>}
 			<div className="grid gap-4 sm:grid-cols-2">
@@ -160,9 +161,9 @@ function RepoPicker({ data, onDone }: { data: TeamData; onDone: () => void }) {
 					const info = REPO_INFO[r] ?? { title: r, track: "", blurb: "" };
 					return (
 						<button key={r} onClick={() => { setChoice(r); setConfirm(false); }}
-							className={`card p-5 text-left transition hover:border-muted ${choice === r ? "!border-forge ring-2 ring-forge-soft" : ""}`}>
-							<div className="text-xs uppercase tracking-wide text-muted">{info.track}</div>
-							<div className="mt-1 text-lg font-semibold">{info.title}</div>
+							className={`card group p-6 text-left transition hover:-translate-y-0.5 hover:border-forge/50 ${choice === r ? "!border-forge shadow-[0_0_32px_-8px_#1ee68a]" : ""}`}>
+							<div className="font-mono text-[10px] uppercase tracking-[0.25em] text-muted">{info.track}</div>
+							<div className="display mt-2 text-2xl font-semibold group-hover:text-forge">{info.title}</div>
 							<div className="mt-0.5 font-mono text-xs text-forge">{data.org}/{r}</div>
 							<p className="mt-3 text-sm text-muted">{info.blurb}</p>
 						</button>
@@ -182,8 +183,8 @@ function RepoPicker({ data, onDone }: { data: TeamData; onDone: () => void }) {
 function ConnectGitHub({ data }: { data: TeamData }) {
 	return (
 		<div className="card mx-auto max-w-lg p-8 text-center">
-			<div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-raised"><Github size={26} /></div>
-			<h1 className="mt-4 text-xl font-semibold">Connect your GitHub account</h1>
+			<div className="mx-auto grid h-16 w-16 place-items-center rounded-full border border-forge/40 bg-forge-soft text-forge shadow-[0_0_30px_-6px_#1ee68a]"><Github size={28} /></div>
+			<h1 className="display mt-5 text-3xl font-bold">Link your GitHub</h1>
 			<p className="mt-2 text-sm text-muted">
 				Every team member signs in through the <b>DoomBot</b> GitHub app. This links your GitHub account to <b>{data.team.name}</b> so your
 				pull requests in <span className="font-mono text-forge">{data.org}/{data.team.repo ?? "…"}</span> count for your team.
@@ -201,15 +202,22 @@ function Overview({ data }: { data: TeamData }) {
 	const validPrs = data.pullRequests.filter((p) => p.form_ok && p.state === "open").length;
 	return (
 		<>
-			<div>
-				<p className="text-sm text-muted">{data.team.code} · {data.role === "lead" ? "Team lead" : "Team member"}</p>
-				<h1 className="mt-1 text-2xl font-semibold tracking-tight">{data.team.name}</h1>
+			<div className="card relative overflow-hidden p-6 sm:p-8">
+				<div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-forge/15 blur-3xl" />
+				<div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-[repeating-linear-gradient(135deg,#1ee68a0a_0_2px,transparent_2px_14px)]" />
+				<div className="relative">
+					<div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.3em] text-forge">
+						<span>Unit {data.team.code}</span><span className="text-line">/</span><span className="text-muted">{data.role === "lead" ? "Team lead" : "Team member"}</span>
+					</div>
+					<h1 className="display metal-text mt-3 text-4xl font-bold sm:text-5xl">{data.team.name}</h1>
+					<p className="mt-2 text-sm text-muted">{info ? <>Battleground: <span className="text-text">{info.title}</span> · {info.track}</> : "No battleground chosen yet."}</p>
+				</div>
 			</div>
 			<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 				<Stat label="Pull requests" value={data.pullRequests.length} hint={`${validPrs} open with a complete form`} />
-				<Stat label="Final submission" value={data.finalSubmission ? `#${data.finalSubmission.pr_number}` : "—"} hint={data.finalSubmission ? "Locked" : data.submissionsOpen ? "Not yet submitted" : "Submissions closed"} tone={data.finalSubmission ? "ok" : undefined} />
+				<Stat label="Final submission" value={data.finalSubmission ? `#${data.finalSubmission.pr_number}` : "-"} hint={data.finalSubmission ? "Locked" : data.submissionsOpen ? "Not yet submitted" : "Submissions closed"} tone={data.finalSubmission ? "ok" : undefined} />
 				<Stat label="Automated score" value={fmtScore(data.evaluation?.score ?? null, 40)} hint={<StatusChip status={data.evaluation?.status} />} tone="forge" />
-				<Stat label="Document" value={data.documents[0] ? `v${data.documents[0].version}` : "—"} hint={data.documents[0]?.filename ?? "Not uploaded"} />
+				<Stat label="Document" value={data.documents[0] ? `v${data.documents[0].version}` : "-"} hint={data.documents[0]?.filename ?? "Not uploaded"} />
 			</div>
 			<Section title={info?.title ?? data.team.repo ?? "Repository"} subtitle={info?.track}
 				action={<a className="btn-ghost" href={`https://github.com/${data.org}/${data.team.repo}`} target="_blank" rel="noreferrer"><Github size={15} /> Open repository</a>}>
@@ -220,13 +228,13 @@ function Overview({ data }: { data: TeamData }) {
 						["Submit one final PR", "Your team lead locks exactly one PR. Only that PR is scored."],
 						["Get evaluated", "40 automated (hidden tests) + 10 document + 50 judges = 100."],
 					].map(([t, d], i) => (
-						<li key={t} className="rounded-lg border border-line bg-raised p-4"><div className="font-mono text-xs text-forge">0{i + 1}</div><div className="mt-1 font-medium">{t}</div><div className="mt-1 text-muted">{d}</div></li>
+						<li key={t} className="relative border border-line bg-ink/50 p-4"><div className="font-mono text-[10px] uppercase tracking-[0.3em] text-forge">Phase 0{i + 1}</div><div className="display mt-2 text-base font-semibold">{t}</div><div className="mt-1 text-muted">{d}</div></li>
 					))}
 				</ol>
 			</Section>
 			<Section title="Team on GitHub" subtitle="Accounts linked through the DoomBot app.">
 				{data.members.length ? (
-					<ul className="flex flex-wrap gap-2">{data.members.map((m) => <li key={m.login} className="chip bg-raised text-text"><Github size={12} /> {m.login} {m.role === "lead" && <span className="text-forge">· lead</span>}</li>)}</ul>
+					<ul className="flex flex-wrap gap-2">{data.members.map((m) => <li key={m.login} className="chip bg-raised text-text normal-case"><Github size={12} /> {m.login} {m.role === "lead" && <span className="text-forge">· lead</span>}</li>)}</ul>
 				) : <Empty>No one has connected GitHub yet.</Empty>}
 			</Section>
 		</>
@@ -271,7 +279,7 @@ function FinalSubmission({ data, onDone }: { data: TeamData; onDone: () => void 
 		const f = data.finalSubmission;
 		return (
 			<Section title="Final submission" subtitle="Locked. Your team cannot change or resubmit it.">
-				<div className="rounded-lg border border-ok/30 bg-ok/5 p-5">
+				<div className="rounded-sm border border-ok/30 bg-ok/5 p-5">
 					<div className="flex items-center gap-2 font-medium text-ok"><Lock size={16} /> PR #{f.pr_number} submitted {fmtDate(f.submitted_at)}</div>
 					<div className="mt-2 font-mono text-xs text-muted">commit {f.head_sha.slice(0, 12)} · later pushes to this PR are not evaluated</div>
 				</div>
@@ -295,15 +303,15 @@ function FinalSubmission({ data, onDone }: { data: TeamData; onDone: () => void 
 			{eligible.length === 0 ? <div className="mt-4"><Empty>No eligible PRs. A PR must be open and have a complete PR form.</Empty></div> : (
 				<form onSubmit={submit} className="mt-4 space-y-3">
 					{eligible.map((p) => (
-						<label key={p.number} className={`flex cursor-pointer items-center gap-3 rounded-lg border p-4 transition ${pick === p.number ? "border-forge bg-forge-soft" : "border-line hover:border-muted"}`}>
+						<label key={p.number} className={`flex cursor-pointer items-center gap-3 rounded-sm border p-4 transition ${pick === p.number ? "border-forge bg-forge-soft" : "border-line hover:border-muted"}`}>
 							<input type="radio" name="pr" className="accent-[var(--color-forge)]" checked={pick === p.number} onChange={() => setPick(p.number)} />
 							<div className="min-w-0"><div className="truncate font-medium">#{p.number} {p.title}</div><div className="font-mono text-xs text-muted">{p.head_sha.slice(0, 12)} · by {p.author_login}</div></div>
 						</label>
 					))}
 					{pick && (
-						<div className="rounded-lg border border-line bg-raised p-4">
+						<div className="rounded-sm border border-line bg-raised p-4">
 							<label className="label" htmlFor="confirm">Type SUBMIT to confirm PR #{pick}</label>
-							<input id="confirm" className="input font-mono" value={typed} onChange={(e) => setTyped(e.target.value)} />
+							<input id="confirm" className="input font-mono" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
 						</div>
 					)}
 					{error && <Alert>{error}</Alert>}
@@ -335,7 +343,7 @@ function DocumentUpload({ data, onDone }: { data: TeamData; onDone: () => void }
 				<button className="btn-primary" disabled={!file || busy}>{busy ? "Uploading…" : data.documents.length ? "Replace document" : "Upload"}</button>
 			</form>
 			{msg && <div className="mt-3"><Alert tone={msg.tone}>{msg.text}</Alert></div>}
-			<h3 className="mt-6 text-sm font-semibold">Versions</h3>
+			<h3 className="display mt-6 text-sm text-steel">Versions</h3>
 			{data.documents.length ? (
 				<ul className="mt-2 divide-y divide-line text-sm">
 					{data.documents.map((d, i) => (
@@ -350,26 +358,86 @@ function DocumentUpload({ data, onDone }: { data: TeamData; onDone: () => void }
 	);
 }
 
+type Invite = { created_at: number; expires_at: number; max_uses: number; uses: number } | null;
+const DURATIONS = [["15m", "15 minutes"], ["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"]] as const;
+
 function TeamAccess({ data, onDone }: { data: TeamData; onDone: () => void }) {
-	const [pw, setPw] = useState("");
-	const [pw2, setPw2] = useState("");
+	const [invite, setInvite] = useState<Invite>(null);
+	const [link, setLink] = useState<string | null>(null);
+	const [duration, setDuration] = useState<string>("1h");
+	const [maxUses, setMaxUses] = useState(4);
+	const [busy, setBusy] = useState(false);
+	const [copied, setCopied] = useState(false);
 	const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
-	const save = async (e: FormEvent) => {
-		e.preventDefault();
-		if (pw !== pw2) return setMsg({ tone: "bad", text: "Passwords do not match." });
-		try { await api("/team/password", { method: "POST", json: { password: pw } }); setPw(""); setPw2(""); setMsg({ tone: "ok", text: "Team password saved. Share it with your team members privately." }); onDone(); } catch (err) { setMsg({ tone: "bad", text: err instanceof Error ? err.message : "Failed" }); }
+
+	const refresh = useCallback(async () => {
+		try { setInvite((await api<{ invite: Invite }>("/team/invite")).invite); } catch { /* shown on next action */ }
+	}, []);
+	useEffect(() => { void refresh(); }, [refresh]);
+
+	const act = async (fn: () => Promise<void>) => {
+		setBusy(true); setMsg(null);
+		try { await fn(); } catch (err) { setMsg({ tone: "bad", text: err instanceof Error ? err.message : "Failed" }); } finally { setBusy(false); }
 	};
+	const generate = (e: FormEvent) => {
+		e.preventDefault();
+		void act(async () => {
+			const r = await api<{ url: string }>("/team/invite", { method: "POST", json: { duration, maxUses } });
+			setLink(r.url); setCopied(false);
+			await refresh();
+		});
+	};
+	const revoke = () => void act(async () => { await api("/team/invite", { method: "DELETE" }); setLink(null); await refresh(); setMsg({ tone: "ok", text: "Invite link revoked. Nobody new can join with it." }); });
+	const signOutMembers = () => void act(async () => { await api("/team/members/signout", { method: "POST" }); onDone(); setMsg({ tone: "ok", text: "All team members were signed out. Send a new link to let them back in." }); });
+	const copy = async () => { if (link) { await navigator.clipboard.writeText(link); setCopied(true); } };
+
 	return (
-		<Section title="Team access" subtitle={<>Members sign in with <b>{data.team.lead_email}</b> and the team password, then connect their own GitHub account.</>}>
-			<div className="mb-4">{data.team.has_password ? <Chip tone="ok">Password set</Chip> : <Chip tone="warn">No password yet — members can't sign in</Chip>}</div>
-			<form onSubmit={save} className="grid max-w-md gap-3">
-				<div><label className="label" htmlFor="pw">{data.team.has_password ? "New team password" : "Team password"}</label><input id="pw" type="password" autoComplete="new-password" className="input" minLength={10} required value={pw} onChange={(e) => setPw(e.target.value)} /></div>
-				<div><label className="label" htmlFor="pw2">Confirm</label><input id="pw2" type="password" autoComplete="new-password" className="input" minLength={10} required value={pw2} onChange={(e) => setPw2(e.target.value)} /></div>
-				<p className="text-xs text-muted">At least 10 characters. Changing it signs out all members.</p>
-				{msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
-				<button className="btn-primary w-fit"><KeyRound size={15} /> Save password</button>
-			</form>
-		</Section>
+		<div className="space-y-6">
+			<Section title="Invite team members" subtitle="Generate a temporary link and share it privately with your team. Opening the link signs them in, no password needed. They then connect their own GitHub account.">
+				{link ? (
+					<div className="space-y-3">
+						<label className="label" htmlFor="invite-link">Your invite link (shown only once, copy it now)</label>
+						<div className="flex flex-col gap-2 sm:flex-row">
+							<input id="invite-link" readOnly className="input font-mono text-xs" value={link} onFocus={(e) => e.currentTarget.select()} />
+							<button type="button" className="btn-primary shrink-0" onClick={copy}>{copied ? <><CheckCircle2 size={15} /> Copied</> : <><Copy size={15} /> Copy link</>}</button>
+						</div>
+					</div>
+				) : null}
+
+				<div className="mt-4">
+					{invite ? (
+						<div className="flex flex-wrap items-center gap-2 text-sm">
+							<Chip tone="ok">Link active</Chip>
+							<span className="text-muted">Expires {new Date(invite.expires_at).toLocaleString()} · used {invite.uses} of {invite.max_uses}</span>
+							<button type="button" className="btn-ghost ml-auto" disabled={busy} onClick={revoke}><Ban size={15} /> Revoke link</button>
+						</div>
+					) : <Chip tone="muted">No active invite link</Chip>}
+				</div>
+
+				<form onSubmit={generate} className="mt-5 grid max-w-xl gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+					<div>
+						<label className="label" htmlFor="inv-dur">Link works for</label>
+						<select id="inv-dur" className="input" value={duration} onChange={(e) => setDuration(e.target.value)}>
+							{DURATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+						</select>
+					</div>
+					<div>
+						<label className="label" htmlFor="inv-uses">Number of people</label>
+						<input id="inv-uses" className="input" type="number" min={1} max={10} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
+					</div>
+					<button className="btn-primary" disabled={busy}><Link2 size={15} /> {invite ? "New link" : "Generate link"}</button>
+				</form>
+				<p className="mt-2 text-xs text-muted">Generating a new link turns off the old one. Members who already joined stay signed in.</p>
+				{msg && <div className="mt-4"><Alert tone={msg.tone}>{msg.text}</Alert></div>}
+			</Section>
+
+			<Section title="Signed-in members" subtitle="Members stay signed in for 7 days on their device.">
+				<div className="flex flex-wrap items-center gap-3">
+					<Stat label="Member sessions" value={String(data.team.member_sessions)} />
+					<button type="button" className="btn-ghost" disabled={busy || !data.team.member_sessions} onClick={signOutMembers}><LogOut size={15} /> Sign out all members</button>
+				</div>
+			</Section>
+		</div>
 	);
 }
 

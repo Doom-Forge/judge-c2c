@@ -28,7 +28,7 @@ export function TokenGate({ kind, title, children }: { kind: "judge" | "admin"; 
 				<Brand small />
 				<div><h1 className="text-xl font-semibold">{title}</h1><p className="mt-1 text-sm text-muted">Restricted. Sign in with the access token issued to you.</p></div>
 				{error && <Alert>{error}</Alert>}
-				<div><label className="label" htmlFor="token">Access token</label><input id="token" type="password" autoComplete="off" className="input font-mono" required value={token} onChange={(e) => setToken(e.target.value)} /></div>
+				<div><label className="label" htmlFor="token">Access token</label><input id="token" type="password" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input font-mono" required value={token} onChange={(e) => setToken(e.target.value)} /></div>
 				<button className="btn-primary w-full"><KeyRound size={15} /> Sign in</button>
 			</form>
 		</main>

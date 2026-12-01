@@ -22,6 +22,12 @@ export interface Env {
 	SCORER?: Fetcher;
 	SCORER_TOKEN?: string;
 	DEV_PRINT_OTP?: string;
+	/** Rate limiters (optional so local dev without them still works). */
+	RL_AUTH?: RateLimit;
+	RL_LOGIN?: RateLimit;
+	RL_API?: RateLimit;
+	RL_WRITE?: RateLimit;
+	RL_HOOK?: RateLimit;
 }
 
 export type Session = {

@@ -3,7 +3,7 @@ SUPER_ADMIN_TOKEN=change-me-long-random
 SESSION_SECRET=change-me-long-random
 SMTP_USER=technical@180dcvitc.org
 SMTP_PASSWORD=
-# GitHub App: doombot-180dc-judging
+# GitHub App: doombot-arena
 GITHUB_APP_ID=
 GITHUB_APP_CLIENT_ID=
 GITHUB_APP_CLIENT_SECRET=

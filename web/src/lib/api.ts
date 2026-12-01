@@ -23,6 +23,6 @@ export type Me =
 
 export const logout = () => api("/auth/logout", { method: "POST" });
 
-export const fmtScore = (v: number | null | undefined, max: number) => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)} / ${max}`);
-export const fmtDate = (v: string | null | undefined) => (v ? new Date(v.endsWith("Z") || v.includes("T") ? v : `${v.replace(" ", "T")}Z`).toLocaleString() : "—");
+export const fmtScore = (v: number | null | undefined, max: number) => (v === null || v === undefined ? "-" : `${Number(v).toFixed(1)} / ${max}`);
+export const fmtDate = (v: string | null | undefined) => (v ? new Date(v.endsWith("Z") || v.includes("T") ? v : `${v.replace(" ", "T")}Z`).toLocaleString() : "-");
 export const fmtBytes = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);

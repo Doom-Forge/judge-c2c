@@ -1,15 +1,17 @@
-import { Flame, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
+
+function Sigil({ size }: { size: number }) {
+	return <img src="/icon-192.png" width={size} height={size} alt="" className="shrink-0 rounded-md" />;
+}
 
 export function Brand({ small = false }: { small?: boolean }) {
 	return (
-		<div className="flex items-center gap-2.5">
-			<div className={`grid place-items-center rounded-lg bg-forge text-white ${small ? "h-8 w-8" : "h-10 w-10"}`}>
-				<Flame size={small ? 18 : 22} />
-			</div>
-			<div className="leading-tight">
-				<div className={`font-bold tracking-tight ${small ? "text-sm" : "text-lg"}`}>DOOMFORGE</div>
-				<div className="text-[11px] uppercase tracking-[0.18em] text-muted">Engineering Arena</div>
+		<div className="flex items-center gap-3">
+			<Sigil size={small ? 34 : 44} />
+			<div className="leading-none">
+				<div className={`display metal-text font-bold ${small ? "text-lg" : "text-2xl"}`}>DOOMFORGE</div>
+				<div className="mt-1 font-mono text-[10px] uppercase tracking-[0.3em] text-forge">Engineering Arena</div>
 			</div>
 		</div>
 	);
@@ -17,7 +19,7 @@ export function Brand({ small = false }: { small?: boolean }) {
 
 export function Spinner({ label = "Loading…" }: { label?: string }) {
 	return (
-		<div className="flex items-center justify-center gap-2 p-10 text-sm text-muted" role="status">
+		<div className="flex items-center justify-center gap-2 p-10 font-mono text-xs uppercase tracking-[0.2em] text-forge" role="status">
 			<Loader2 className="animate-spin" size={16} /> {label}
 		</div>
 	);
@@ -30,7 +32,7 @@ export function Alert({ tone = "bad", children }: { tone?: "bad" | "ok" | "warn"
 		warn: "border-warn/40 bg-warn/10 text-warn",
 		info: "border-line bg-raised text-text",
 	}[tone];
-	return <div role={tone === "bad" ? "alert" : "status"} className={`rounded-lg border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
+	return <div role={tone === "bad" ? "alert" : "status"} className={`rounded-sm border-l-2 border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
 }
 
 export function Section({ title, subtitle, action, children }: { title: string; subtitle?: ReactNode; action?: ReactNode; children: ReactNode }) {
@@ -38,7 +40,7 @@ export function Section({ title, subtitle, action, children }: { title: string; 
 		<section className="card p-5 sm:p-6">
 			<div className="mb-4 flex flex-wrap items-start justify-between gap-3">
 				<div>
-					<h2 className="text-base font-semibold">{title}</h2>
+					<h2 className="display flex items-center gap-2 text-lg font-semibold"><span className="h-4 w-1 bg-forge shadow-[0_0_10px_#1ee68a]" />{title}</h2>
 					{subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
 				</div>
 				{action}
@@ -51,8 +53,8 @@ export function Section({ title, subtitle, action, children }: { title: string; 
 export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "forge" | "ok" }) {
 	return (
 		<div className="card p-4">
-			<div className="text-xs font-medium uppercase tracking-wide text-muted">{label}</div>
-			<div className={`mt-2 font-mono text-2xl font-medium ${tone === "forge" ? "text-forge" : tone === "ok" ? "text-ok" : ""}`}>{value}</div>
+			<div className="display text-xs tracking-[0.16em] text-steel">{label}</div>
+			<div className={`mt-2 font-display text-3xl font-semibold ${tone === "forge" ? "text-forge glow" : tone === "ok" ? "text-ok" : "text-text"}`}>{value}</div>
 			{hint && <div className="mt-1 text-xs text-muted">{hint}</div>}
 		</div>
 	);
@@ -76,7 +78,7 @@ export function StatusChip({ status }: { status: string | null | undefined }) {
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-	return <div className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">{children}</div>;
+	return <div className="rounded-sm border border-dashed border-line bg-ink/40 p-6 text-center text-sm text-muted">{children}</div>;
 }
 
 export function Github({ size = 16, className = "" }: { size?: number; className?: string }) {

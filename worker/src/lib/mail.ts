@@ -18,7 +18,19 @@ const withTimeout = <T>(p: Promise<T>, ms = STEP_TIMEOUT_MS) => {
 
 export class MailError extends Error {}
 
-export async function sendMail(env: Env, to: string, subject: string, body: string): Promise<void> {
+type Mail = { to: string; subject: string; text: string; html?: string };
+
+/** Sends an email; with `html`, it goes out as multipart/alternative (HTML + plain-text fallback). */
+export const sendMail = (env: Env, to: string, email: { subject: string; text: string; html?: string }) => smtp(env, { to, ...email });
+
+/** Base64 wrapped at 76 characters (RFC 2045), safe for any content and SMTP line limits. */
+const b64Lines = (value: string) => (b64(value).match(/.{1,76}/g) ?? [""]).join("\r\n");
+
+/** Connects and authenticates to SMTP, then disconnects without sending anything. */
+export const verifyMailLogin = (env: Env) => smtp(env, null);
+
+async function smtp(env: Env, mail: Mail | null): Promise<void> {
+	const { to, subject, text, html } = mail ?? { to: "check@example.com", subject: "", text: "" };
 	if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(to)) throw new MailError("Invalid recipient");
 	if (/[\r\n]/.test(subject)) throw new MailError("Invalid subject");
 	const user = env.SMTP_USER ?? env.MAIL_FROM;
@@ -60,6 +72,10 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
 		await cmd("AUTH LOGIN", [334]);
 		await cmd(b64(user), [334]);
 		await cmd(b64(env.SMTP_PASSWORD), [235]);
+		if (!mail) {
+			await cmd("QUIT", [221]).catch(() => undefined);
+			return;
+		}
 		await cmd(`MAIL FROM:<${env.MAIL_FROM}>`, [250]);
 		await cmd(`RCPT TO:<${to}>`, [250, 251]);
 		await cmd("DATA", [354]);
@@ -69,11 +85,28 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
 			`To: <${to}>`,
 			`Subject: ${encodedSubject}`,
 			`Date: ${new Date().toUTCString()}`,
+			`Message-ID: <${crypto.randomUUID()}@180dcvitc.org>`,
 			"MIME-Version: 1.0",
-			"Content-Type: text/plain; charset=UTF-8",
-			"Content-Transfer-Encoding: 8bit",
-			"",
-			body.replace(/\r?\n/g, "\r\n").replace(/^\./gm, ".."),
+			...(html
+				? (() => {
+						const boundary = `df-${crypto.randomUUID()}`;
+						return [
+							`Content-Type: multipart/alternative; boundary="${boundary}"`,
+							"",
+							`--${boundary}`,
+							"Content-Type: text/plain; charset=UTF-8",
+							"Content-Transfer-Encoding: base64",
+							"",
+							b64Lines(text),
+							`--${boundary}`,
+							"Content-Type: text/html; charset=UTF-8",
+							"Content-Transfer-Encoding: base64",
+							"",
+							b64Lines(html),
+							`--${boundary}--`,
+						];
+					})()
+				: ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64Lines(text)]),
 			".",
 		].join("\r\n");
 		await cmd(message, [250]);

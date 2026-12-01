@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#123a2a"/><stop offset=".5" stop-color="#07140e"/><stop offset="1" stop-color="#020504"/></radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6f68"/><stop offset=".18" stop-color="#2c3833"/><stop offset=".7" stop-color="#161d1a"/><stop offset="1" stop-color="#0b0f0d"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e4efe9"/><stop offset=".45" stop-color="#8ea39a"/><stop offset="1" stop-color="#2f3c37"/></linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#02110a"/><stop offset="1" stop-color="#052016"/></linearGradient>
+    <linearGradient id="eye" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9ffef"/><stop offset=".35" stop-color="#5dffb4"/><stop offset="1" stop-color="#14b86e"/></linearGradient>
+    <linearGradient id="hammer" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f2f8f5"/><stop offset=".5" stop-color="#9fb3ab"/><stop offset="1" stop-color="#3d4c46"/></linearGradient>
+    <radialGradient id="ember" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff3c4"/><stop offset=".4" stop-color="#ffb347"/><stop offset="1" stop-color="#ff6a1a" stop-opacity="0"/></radialGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000" flood-opacity=".7"/></filter>
+    <clipPath id="visorClip"><path d="M150 236 Q256 214 362 236 L352 300 Q256 316 160 300Z"/></clipPath>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- ground glow -->
+  <ellipse cx="256" cy="268" rx="190" ry="150" fill="#1ee68a" opacity=".16" filter="url(#soft)"/>
+
+  <!-- antenna: forge hammer -->
+  <g filter="url(#shadow)">
+    <rect x="248" y="64" width="16" height="72" rx="4" fill="url(#rim)"/>
+    <rect x="196" y="40" width="120" height="44" rx="6" fill="url(#hammer)" stroke="#0b0f0d" stroke-width="4"/>
+    <rect x="188" y="46" width="12" height="32" rx="3" fill="url(#rim)" stroke="#0b0f0d" stroke-width="3"/>
+    <rect x="312" y="46" width="12" height="32" rx="3" fill="url(#rim)" stroke="#0b0f0d" stroke-width="3"/>
+    <rect x="232" y="56" width="48" height="12" rx="3" fill="#1ee68a" opacity=".9"/>
+  </g>
+
+  <!-- ears / bolts -->
+  <g filter="url(#shadow)">
+    <rect x="76" y="226" width="46" height="96" rx="12" fill="url(#metal)" stroke="url(#rim)" stroke-width="5"/>
+    <rect x="390" y="226" width="46" height="96" rx="12" fill="url(#metal)" stroke="url(#rim)" stroke-width="5"/>
+    <rect x="90" y="252" width="18" height="44" rx="5" fill="#1ee68a" opacity=".55"/>
+    <rect x="404" y="252" width="18" height="44" rx="5" fill="#1ee68a" opacity=".55"/>
+  </g>
+
+  <!-- head: chamfered forged plate -->
+  <g filter="url(#shadow)">
+    <path d="M168 132h176l58 52v170l-46 62H156l-46-62V184Z" fill="url(#metal)" stroke="url(#rim)" stroke-width="8" stroke-linejoin="round"/>
+    <!-- brow ridge -->
+    <path d="M140 196 Q256 168 372 196 L366 214 Q256 190 146 214Z" fill="url(#rim)" opacity=".9"/>
+    <!-- forehead emblem: hex with seam -->
+    <path d="M256 140 278 152v24l-22 12-22-12v-24Z" fill="#0b100e" stroke="url(#rim)" stroke-width="4"/>
+    <rect x="253" y="146" width="6" height="36" rx="2" fill="#5dffb4"/><rect x="248" y="146" width="16" height="36" fill="#1ee68a" opacity=".25"/>
+  </g>
+
+  <!-- visor -->
+  <path d="M150 236 Q256 214 362 236 L352 300 Q256 316 160 300Z" fill="url(#visor)" stroke="#0a0f0d" stroke-width="6"/>
+  <g clip-path="url(#visorClip)">
+    <path d="M150 236 Q256 214 362 236 L360 246 Q256 226 152 246Z" fill="#1ee68a" opacity=".12"/>
+    <!-- scanlines -->
+    <g stroke="#1ee68a" stroke-opacity=".08" stroke-width="2">
+      <path d="M140 250h240M140 262h240M140 274h240M140 286h240M140 298h240"/>
+    </g>
+  </g>
+  <!-- eyes: angled, determined -->
+  <g filter="url(#glow)">
+    <path d="M184 252 L236 262 L232 286 L190 280Z" fill="url(#eye)"/>
+    <path d="M328 252 L276 262 L280 286 L322 280Z" fill="url(#eye)"/>
+  </g>
+
+  <!-- mouth grille -->
+  <g>
+    <rect x="200" y="334" width="112" height="44" rx="8" fill="#0a0f0d" stroke="url(#rim)" stroke-width="4"/>
+    <g fill="#1ee68a" opacity=".75">
+      <rect x="214" y="344" width="10" height="24" rx="2"/>
+      <rect x="232" y="340" width="10" height="32" rx="2"/>
+      <rect x="250" y="346" width="10" height="20" rx="2"/>
+      <rect x="268" y="338" width="10" height="36" rx="2"/>
+      <rect x="286" y="344" width="10" height="24" rx="2"/>
+    </g>
+  </g>
+  <!-- rivets -->
+  <g fill="url(#rim)">
+    <circle cx="140" cy="330" r="6"/><circle cx="372" cy="330" r="6"/>
+    <circle cx="176" cy="398" r="5"/><circle cx="336" cy="398" r="5"/>
+  </g>
+
+  <!-- forge sparks -->
+  <g>
+    <circle cx="104" cy="120" r="12" fill="url(#ember)"/>
+    <circle cx="420" cy="104" r="9" fill="url(#ember)"/>
+    <circle cx="438" cy="168" r="6" fill="url(#ember)"/>
+    <circle cx="78" cy="176" r="6" fill="url(#ember)"/>
+    <circle cx="140" cy="452" r="7" fill="url(#ember)"/>
+    <circle cx="392" cy="458" r="10" fill="url(#ember)"/>
+  </g>
+</svg>

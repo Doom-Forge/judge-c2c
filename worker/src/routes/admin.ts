@@ -4,6 +4,8 @@ import { repos, type AppEnv } from "../env";
 import { randomToken, sha256 } from "../lib/crypto";
 import { startEvaluation } from "../lib/evaluations";
 import { appHealth } from "../lib/github";
+import { inviteEmail, smtpTestEmail } from "../lib/email-templates";
+import { sendMail, verifyMailLogin } from "../lib/mail";
 import { audit, computeScores } from "../lib/scores";
 import { requireKind } from "../lib/session";
 
@@ -13,9 +15,9 @@ admin.use("*", requireKind("admin"));
 const body = async (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
 
 admin.get("/overview", async (c) => {
-	const [teams, settings, judges, assignments] = await c.env.DB.batch([
+	const [teams, settings, judges, locks] = await c.env.DB.batch([
 		c.env.DB.prepare(
-			`SELECT t.id, t.code, t.name, t.lead_name, t.lead_email, t.repo, t.member_password_hash IS NOT NULL AS has_password,
+			`SELECT t.id, t.code, t.name, t.lead_name, t.lead_email, t.repo, 
 			  (SELECT COUNT(*) FROM github_members g WHERE g.team_id = t.id) AS github_members,
 			  (SELECT COUNT(*) FROM pull_requests p WHERE p.team_id = t.id) AS prs,
 			  (SELECT COUNT(*) FROM documents d WHERE d.team_id = t.id) AS documents,
@@ -25,7 +27,7 @@ admin.get("/overview", async (c) => {
 		),
 		c.env.DB.prepare("SELECT key, value FROM settings"),
 		c.env.DB.prepare("SELECT id, name, revoked, created_at FROM judges ORDER BY created_at"),
-		c.env.DB.prepare("SELECT judge_id, team_id FROM judge_assignments"),
+		c.env.DB.prepare("SELECT l.team_id, l.judge_id, j.name AS judge, l.locked_at FROM judge_locks l JOIN judges j ON j.id = l.judge_id"),
 	]);
 	const scores = await computeScores(c.env);
 	return c.json({
@@ -33,7 +35,7 @@ admin.get("/overview", async (c) => {
 		settings: Object.fromEntries((settings!.results as { key: string; value: string }[]).map((r) => [r.key, r.value === "true"])),
 		teams: (teams!.results as { id: string }[]).map((t) => ({ ...t, score: scores.get(t.id) })),
 		judges: judges!.results,
-		assignments: assignments!.results,
+		locks: locks!.results,
 	});
 });
 
@@ -60,37 +62,115 @@ admin.get("/teams/:id", async (c) => {
 	});
 });
 
-/** CSV columns (header row required): team_code, team_name, lead_name, lead_email. Upserts by team_code. */
+const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Next free DF-NN codes, so CSVs from Unstop don't need a code column. */
+async function nextCodes(env: AppEnv["Bindings"], n: number): Promise<string[]> {
+	const rows = await env.DB.prepare("SELECT code FROM teams WHERE code LIKE 'DF-%'").all<{ code: string }>();
+	let max = 0;
+	for (const r of rows.results) max = Math.max(max, Number(r.code.slice(3)) || 0);
+	return Array.from({ length: n }, (_, i) => `DF-${String(max + i + 1).padStart(2, "0")}`);
+}
+
+
+async function sendInvites(env: AppEnv["Bindings"], list: { lead: string; team: string; email: string; code: string }[]): Promise<{ sent: number; failed: string[] }> {
+	let sent = 0;
+	const failed: string[] = [];
+	for (const t of list) {
+		try { await sendMail(env, t.email, inviteEmail({ publicUrl: env.PUBLIC_URL, leadName: t.lead, teamName: t.team, teamCode: t.code })); sent++; }
+		catch (e) { failed.push(`${t.email}: ${e instanceof Error ? e.message : String(e)}`); }
+	}
+	return { sent, failed };
+}
+
+const upsertTeam = (env: AppEnv["Bindings"], code: string, name: string, lead: string, email: string) =>
+	env.DB.prepare(
+		`INSERT INTO teams (id, code, name, lead_name, lead_email) VALUES (?,?,?,?,?)
+		 ON CONFLICT(code) DO UPDATE SET name = excluded.name, lead_name = excluded.lead_name, lead_email = excluded.lead_email`,
+	).bind(randomToken(8), code, name, lead, email.toLowerCase());
+
+/**
+ * CSV import (header row required). Columns: team_name, lead_name, lead_email, optional team_code.
+ * Upserts by team_code; rows without a code get the next free DF-NN. ?invite=1 emails each lead.
+ */
 admin.post("/teams/import", async (c) => {
 	const csv = await c.req.text();
 	const rows = parseCsv(csv);
 	if (rows.length < 2) return c.json({ error: "The CSV needs a header row and at least one team." }, 400);
-	const header = rows[0]!.map((h) => h.trim().toLowerCase().replace(/[\s-]+/g, "_"));
-	const col = (name: string, ...alts: string[]) => [name, ...alts].map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1;
-	const idx = { code: col("team_code", "code", "team_id"), name: col("team_name", "team"), lead: col("lead_name", "team_lead", "leader_name", "name"), email: col("lead_email", "email", "leader_email") };
-	if (Object.values(idx).some((i) => i < 0)) return c.json({ error: "Columns required: team_code, team_name, lead_name, lead_email." }, 400);
+	const header = rows[0]!.map((h) => h.trim().toLowerCase().replace(/['’]/g, "").replace(/[\s-]+/g, "_"));
+	const col = (...names: string[]) => names.map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1;
+	const idx = {
+		code: col("team_code", "code", "team_id"),
+		name: col("team_name", "team"),
+		lead: col("lead_name", "team_lead", "team_leader", "team_leader_name", "leader_name", "name", "candidate_name"),
+		email: col("lead_email", "team_lead_email", "team_leader_email", "leader_email", "email", "email_id", "candidates_email"),
+	};
+	if (idx.name < 0 || idx.lead < 0 || idx.email < 0) return c.json({ error: "Columns required: team_name, lead_name, lead_email (team_code optional)." }, 400);
 	const errors: string[] = [];
-	const statements: D1PreparedStatement[] = [];
-	const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+	const parsed: { code: string; name: string; lead: string; email: string }[] = [];
+	const seen = new Set<string>();
 	rows.slice(1).forEach((r, i) => {
 		if (r.every((v) => !v.trim())) return;
-		const [code, name, lead, email] = [r[idx.code], r[idx.name], r[idx.lead], r[idx.email]].map((v) => (v ?? "").trim());
-		if (!code || !name || !lead || !emailRe.test(email!)) return errors.push(`Row ${i + 2}: missing or invalid value`);
-		statements.push(
-			c.env.DB.prepare(
-				`INSERT INTO teams (id, code, name, lead_name, lead_email) VALUES (?,?,?,?,?)
-				 ON CONFLICT(code) DO UPDATE SET name = excluded.name, lead_name = excluded.lead_name, lead_email = excluded.lead_email`,
-			).bind(randomToken(8), code, name, lead, email!.toLowerCase()),
-		);
+		const get = (j: number) => (j >= 0 ? (r[j] ?? "").trim() : "");
+		const row = { code: get(idx.code), name: get(idx.name), lead: get(idx.lead), email: get(idx.email).toLowerCase() };
+		if (!row.name || !row.lead || !emailRe.test(row.email)) return errors.push(`Row ${i + 2}: missing team name, lead name or a valid email`);
+		if (seen.has(row.email)) return errors.push(`Row ${i + 2}: ${row.email} appears twice`);
+		seen.add(row.email);
+		parsed.push(row);
 	});
 	if (errors.length) return c.json({ error: "Fix these rows and upload again.", details: errors }, 400);
+	// Rows without a code: reuse the team already registered with that email, else assign the next DF-NN.
+	const existing = new Map((await c.env.DB.prepare("SELECT code, lead_email FROM teams").all<{ code: string; lead_email: string }>()).results.map((t) => [t.lead_email.toLowerCase(), t.code]));
+	const missing = parsed.filter((p) => !p.code && !existing.has(p.email));
+	const fresh = await nextCodes(c.env, missing.length);
+	missing.forEach((p, i) => (p.code = fresh[i]!));
+	parsed.forEach((p) => { if (!p.code) p.code = existing.get(p.email)!; });
 	try {
-		await c.env.DB.batch(statements);
+		await c.env.DB.batch(parsed.map((p) => upsertTeam(c.env, p.code, p.name, p.lead, p.email)));
 	} catch (e) {
-		return c.json({ error: "Import failed — two teams may share a lead email.", details: [String(e)] }, 400);
+		return c.json({ error: "Import failed: a lead email may already belong to a different team code.", details: [String(e)] }, 400);
 	}
-	await audit(c.env, "admin", "teams.import", { count: statements.length });
-	return c.json({ ok: true, imported: statements.length });
+	await audit(c.env, "admin", "teams.import", { count: parsed.length });
+	const invites = c.req.query("invite") === "1" ? await sendInvites(c.env, parsed.map((p) => ({ lead: p.lead, team: p.name, email: p.email, code: p.code! }))) : null;
+	return c.json({ ok: true, imported: parsed.length, invites });
+});
+
+/** Adds (or updates, by code) a single team lead by hand. */
+admin.post("/teams", async (c) => {
+	const parsed = z
+		.object({ code: z.string().trim().max(20).optional(), name: z.string().trim().min(1).max(120), leadName: z.string().trim().min(1).max(120), leadEmail: z.string().trim().email(), invite: z.boolean().optional() })
+		.safeParse(await body(c));
+	if (!parsed.success) return c.json({ error: "Enter a team name, the lead's name and a valid email." }, 400);
+	const d = parsed.data;
+	const clash = await c.env.DB.prepare("SELECT code FROM teams WHERE lead_email = ?").bind(d.leadEmail.toLowerCase()).first<{ code: string }>();
+	if (clash && clash.code !== d.code) return c.json({ error: `That email is already the lead of team ${clash.code}.` }, 409);
+	const code = d.code || (await nextCodes(c.env, 1))[0]!;
+	await upsertTeam(c.env, code, d.name, d.leadName, d.leadEmail).run();
+	await audit(c.env, "admin", "team.add", { code, email: d.leadEmail });
+	const invites = d.invite ? await sendInvites(c.env, [{ lead: d.leadName, team: d.name, email: d.leadEmail.toLowerCase(), code }]) : null;
+	return c.json({ ok: true, code, invites });
+});
+
+/** Logs in to SMTP and disconnects, checks the password without sending an email. */
+admin.post("/mail/check", async (c) => {
+	try {
+		await verifyMailLogin(c.env);
+		return c.json({ ok: true });
+	} catch (e) {
+		return c.json({ error: `SMTP login failed: ${e instanceof Error ? e.message : String(e)}` }, 502);
+	}
+});
+
+/** Sends a test email so the organizers can confirm SpaceMail SMTP works. */
+admin.post("/mail/test", async (c) => {
+	const parsed = z.object({ to: z.string().trim().email() }).safeParse(await body(c));
+	if (!parsed.success) return c.json({ error: "Enter a valid email." }, 400);
+	try {
+		await sendMail(c.env, parsed.data.to, smtpTestEmail({ publicUrl: c.env.PUBLIC_URL, sentAt: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) + " IST" }));
+		return c.json({ ok: true });
+	} catch (e) {
+		return c.json({ error: `SMTP failed: ${e instanceof Error ? e.message : String(e)}` }, 502);
+	}
 });
 
 admin.patch("/teams/:id", async (c) => {
@@ -139,7 +219,15 @@ admin.post("/overrides", async (c) => {
 admin.post("/marks/reopen", async (c) => {
 	const parsed = z.object({ judgeId: z.string(), teamId: z.string() }).safeParse(await body(c));
 	if (!parsed.success) return c.json({ error: "Invalid request." }, 400);
-	await c.env.DB.prepare("UPDATE judge_marks SET submitted = 0 WHERE judge_id = ? AND team_id = ?").bind(parsed.data.judgeId, parsed.data.teamId).run();
+	const { judgeId, teamId } = parsed.data;
+	// Reopening hands the team back to that judge, so the lock must be free.
+	const lock = await c.env.DB.prepare("SELECT team_id, judge_id FROM judge_locks WHERE team_id = ? OR judge_id = ?").bind(teamId, judgeId).all<{ team_id: string; judge_id: string }>();
+	const clash = lock.results.find((l) => !(l.team_id === teamId && l.judge_id === judgeId));
+	if (clash) return c.json({ error: clash.team_id === teamId ? "Another judge is reviewing this team right now. Release that lock first." : "This judge is reviewing another team. They must finish it (or you release it) first." }, 409);
+	await c.env.DB.batch([
+		c.env.DB.prepare("UPDATE judge_marks SET submitted = 0 WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId),
+		c.env.DB.prepare("INSERT OR IGNORE INTO judge_locks (team_id, judge_id, locked_at) VALUES (?,?,?)").bind(teamId, judgeId, Date.now()),
+	]);
 	await audit(c.env, "admin", "marks.reopen", parsed.data);
 	return c.json({ ok: true });
 });
@@ -167,24 +255,17 @@ admin.post("/judges", async (c) => {
 admin.post("/judges/:id/revoke", async (c) => {
 	await c.env.DB.prepare("UPDATE judges SET revoked = 1 WHERE id = ?").bind(c.req.param("id")).run();
 	await c.env.DB.prepare("DELETE FROM sessions WHERE judge_id = ?").bind(c.req.param("id")).run();
+	// A revoked judge's in-progress team becomes free for other judges.
+	await c.env.DB.prepare("DELETE FROM judge_locks WHERE judge_id = ?").bind(c.req.param("id")).run();
 	await audit(c.env, "admin", "judge.revoke", { id: c.req.param("id") });
 	return c.json({ ok: true });
 });
 
-admin.post("/assignments", async (c) => {
-	const parsed = z.object({ judgeId: z.string(), teamIds: z.array(z.string()).max(500), assign: z.boolean() }).safeParse(await body(c));
-	if (!parsed.success) return c.json({ error: "Invalid assignment." }, 400);
-	const { judgeId, teamIds, assign } = parsed.data;
-	if (teamIds.length) {
-		await c.env.DB.batch(
-			teamIds.map((t) =>
-				assign
-					? c.env.DB.prepare("INSERT OR IGNORE INTO judge_assignments (judge_id, team_id) VALUES (?,?)").bind(judgeId, t)
-					: c.env.DB.prepare("DELETE FROM judge_assignments WHERE judge_id = ? AND team_id = ?").bind(judgeId, t),
-			),
-		);
-	}
-	await audit(c.env, "admin", assign ? "assign" : "unassign", parsed.data);
+/** Frees a team that a judge is reviewing (e.g. the judge left). Their draft marks are kept. */
+admin.post("/locks/:teamId/release", async (c) => {
+	const lock = await c.env.DB.prepare("DELETE FROM judge_locks WHERE team_id = ? RETURNING judge_id").bind(c.req.param("teamId")).first<{ judge_id: string }>();
+	if (!lock) return c.json({ error: "That team is not locked." }, 404);
+	await audit(c.env, "admin", "lock.release", { teamId: c.req.param("teamId"), judgeId: lock.judge_id });
 	return c.json({ ok: true });
 });
 

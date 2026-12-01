@@ -1,4 +1,4 @@
-import { Download, RefreshCw, Unlock, Upload, UserPlus, X } from "lucide-react";
+import { Download, RefreshCw, Send, Unlock, Upload, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { PortalHeader, TokenGate } from "../components/token-gate";
 import { Alert, Chip, Empty, Section, Spinner, Stat, StatusChip } from "../components/ui";
@@ -6,11 +6,11 @@ import { Github } from "../components/ui";
 import { api, fmtDate, fmtScore } from "../lib/api";
 
 type Score = { automated: number | null; automatedOverridden: boolean; document: number | null; documentOverridden: boolean; judge: number | null; judgeOverridden: boolean; judgeCount: number; total: number | null };
-type Team = { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; has_password: number; github_members: number; prs: number; documents: number; final_pr: number | null; final_sha: string | null; eval_status: string | null; score: Score };
+type Team = { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; github_members: number; prs: number; documents: number; final_pr: number | null; final_sha: string | null; eval_status: string | null; score: Score };
 type Judge = { id: string; name: string; revoked: number; created_at: string };
-type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; assignments: { judge_id: string; team_id: string }[] };
+type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; locks: { team_id: string; judge_id: string; judge: string; locked_at: number }[] };
 
-const TABS = ["Teams", "Judges", "Import teams", "Settings", "GitHub App"] as const;
+const TABS = ["Teams", "Judges", "Team leads", "Settings", "GitHub App"] as const;
 
 export function AdminPage() {
 	return <TokenGate kind="admin" title="Super admin">{(signOut) => <Console signOut={signOut} />}</TokenGate>;
@@ -37,8 +37,8 @@ function Console({ signOut }: { signOut: () => void }) {
 					<>
 						{tab === "Teams" && <Teams data={data} reload={load} />}
 						{tab === "Judges" && <Judges data={data} reload={load} />}
-						{tab === "Import teams" && <Import reload={load} />}
-						{tab === "Settings" && <Settings data={data} reload={load} />}
+						{tab === "Team leads" && <Import reload={load} />}
+						{tab === "Settings" && <div className="space-y-6"><Settings data={data} reload={load} /><MailTest /></div>}
 						{tab === "GitHub App" && <GitHubHealth />}
 					</>
 				)}
@@ -73,16 +73,16 @@ function Teams({ data, reload }: { data: Overview; reload: () => void }) {
 					<tbody className="divide-y divide-line">
 						{teams.map((t) => (
 							<tr key={t.id} className="cursor-pointer hover:bg-raised" onClick={() => setOpen(t)}>
-								<td className="px-4 py-3 font-mono text-muted">{rank.get(t.id) ?? "—"}</td>
+								<td className="px-4 py-3 font-mono text-muted">{rank.get(t.id) ?? "-"}</td>
 								<td className="px-4 py-3"><div className="font-medium">{t.name}</div><div className="text-xs text-muted">{t.code} · {t.lead_email}</div></td>
-								<td className="px-4 py-3 font-mono text-xs">{t.repo ?? <span className="text-muted">—</span>}</td>
+								<td className="px-4 py-3 font-mono text-xs">{t.repo ?? <span className="text-muted">-</span>}</td>
 								<td className="px-4 py-3">{t.github_members}</td>
-								<td className="px-4 py-3">{t.final_pr ? `#${t.final_pr}` : "—"}</td>
+								<td className="px-4 py-3">{t.final_pr ? `#${t.final_pr}` : "-"}</td>
 								<td className="px-4 py-3"><StatusChip status={t.eval_status} /></td>
 								<ScoreCell v={t.score.automated} o={t.score.automatedOverridden} />
 								<ScoreCell v={t.score.document} o={t.score.documentOverridden} />
 								<ScoreCell v={t.score.judge} o={t.score.judgeOverridden} n={t.score.judgeCount} />
-								<td className="px-4 py-3 font-mono font-semibold text-forge">{t.score.total ?? "—"}</td>
+								<td className="px-4 py-3 font-mono font-semibold text-forge">{t.score.total ?? "-"}</td>
 							</tr>
 						))}
 					</tbody>
@@ -95,7 +95,7 @@ function Teams({ data, reload }: { data: Overview; reload: () => void }) {
 }
 
 function ScoreCell({ v, o, n }: { v: number | null; o: boolean; n?: number }) {
-	return <td className="px-4 py-3 font-mono">{v ?? "—"}{o && <span className="ml-1 text-warn" title="Overridden by super admin">*</span>}{n ? <span className="ml-1 text-xs text-muted">({n})</span> : null}</td>;
+	return <td className="px-4 py-3 font-mono">{v ?? "-"}{o && <span className="ml-1 text-warn" title="Overridden by super admin">*</span>}{n ? <span className="ml-1 text-xs text-muted">({n})</span> : null}</td>;
 }
 
 type TeamDetail = {
@@ -138,7 +138,7 @@ function TeamDrawer({ team, repos, onClose, reload }: { team: Team; repos: strin
 							<Stat label="Auto" value={fmtScore(d.score.automated, 40)} />
 							<Stat label="Doc" value={fmtScore(d.score.document, 10)} />
 							<Stat label="Judge" value={fmtScore(d.score.judge, 50)} />
-							<Stat label="Total" value={d.score.total ?? "—"} tone="forge" />
+							<Stat label="Total" value={d.score.total ?? "-"} tone="forge" />
 						</div>
 
 						<Section title="Override a mark" subtitle="Replaces the computed value. Logged with your reason.">
@@ -156,7 +156,7 @@ function TeamDrawer({ team, repos, onClose, reload }: { team: Team; repos: strin
 						<Section title="Repository & final submission">
 							<div className="flex flex-wrap items-center gap-2">
 								<select className="input max-w-xs" value={team.repo ?? ""} onChange={(e) => act(() => api(`/admin/teams/${team.id}`, { method: "PATCH", json: { repo: e.target.value || null } }), "Repository updated.")}>
-									<option value="">— not chosen —</option>{repos.map((r) => <option key={r}>{r}</option>)}
+									<option value="">Not chosen</option>{repos.map((r) => <option key={r}>{r}</option>)}
 								</select>
 								{team.final_pr && <button className="btn-ghost" onClick={() => act(() => api(`/admin/teams/${team.id}/rerun`, { method: "POST" }), "Evaluation re-queued.")}><RefreshCw size={14} /> Rerun container</button>}
 								{team.final_pr && <button className="btn-danger" onClick={() => { const r = window.prompt("Reason for unlocking the final submission?"); if (r) void act(() => api(`/admin/teams/${team.id}/final`, { method: "DELETE", json: { reason: r } }), "Final submission unlocked."); }}><Unlock size={14} /> Unlock final</button>}
@@ -177,7 +177,7 @@ function TeamDrawer({ team, repos, onClose, reload }: { team: Team; repos: strin
 								<ul className="space-y-2 text-sm">
 									{d.marks.map((m) => (
 										<li key={m.judge_id} className="rounded-lg border border-line p-3">
-											<div className="flex items-center justify-between"><span className="font-medium">{m.judge}</span><span className="font-mono">{m.judge_score ?? "—"}/50 · {m.document_score ?? "—"}/10 {m.submitted ? <Chip tone="ok">submitted</Chip> : <Chip tone="muted">draft</Chip>}</span></div>
+											<div className="flex items-center justify-between"><span className="font-medium">{m.judge}</span><span className="font-mono">{m.judge_score ?? "-"}/50 · {m.document_score ?? "-"}/10 {m.submitted ? <Chip tone="ok">submitted</Chip> : <Chip tone="muted">draft</Chip>}</span></div>
 											{m.remarks && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{m.remarks}</p>}
 											{m.submitted ? <button className="mt-2 text-xs text-forge hover:underline" onClick={() => act(() => api("/admin/marks/reopen", { method: "POST", json: { judgeId: m.judge_id, teamId: team.id } }), "Reopened for the judge.")}>Reopen for editing</button> : null}
 										</li>
@@ -205,68 +205,150 @@ function TeamDrawer({ team, repos, onClose, reload }: { team: Team; repos: strin
 function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 	const [name, setName] = useState("");
 	const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
-	const [judgeId, setJudgeId] = useState<string>("");
 	const [error, setError] = useState<string | null>(null);
-	const active = data.judges.filter((j) => !j.revoked);
-	const assigned = new Set(data.assignments.filter((a) => a.judge_id === judgeId).map((a) => a.team_id));
+	const teamName = (id: string) => data.teams.find((t) => t.id === id);
 
 	const create = async (e: FormEvent) => {
 		e.preventDefault(); setError(null);
 		try { const r = await api<{ name: string; token: string }>("/admin/judges", { method: "POST", json: { name } }); setIssued(r); setName(""); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
 	};
-	const toggle = async (teamId: string, assign: boolean) => { await api("/admin/assignments", { method: "POST", json: { judgeId, teamIds: [teamId], assign } }); reload(); };
+	const release = async (teamId: string) => {
+		setError(null);
+		try { await api(`/admin/locks/${teamId}/release`, { method: "POST" }); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
+	};
 
 	return (
 		<div className="grid gap-6 lg:grid-cols-[360px_1fr]">
 			<div className="space-y-6">
 				<Section title="Add judge" subtitle="A one-time access token is generated. Share it privately.">
 					<form onSubmit={create} className="flex gap-2"><input className="input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Judge name" /><button className="btn-primary"><UserPlus size={15} /></button></form>
-					{error && <div className="mt-3"><Alert>{error}</Alert></div>}
 					{issued && <div className="mt-3"><Alert tone="warn">Token for <b>{issued.name}</b> (shown once):<code className="mt-2 block break-all rounded bg-ink p-2 font-mono text-xs text-text">{issued.token}</code></Alert></div>}
 				</Section>
 				<Section title="Judges">
 					{data.judges.length ? (
 						<ul className="divide-y divide-line text-sm">
-							{data.judges.map((j) => (
-								<li key={j.id} className="flex items-center justify-between py-2.5">
-									<button className={`text-left ${judgeId === j.id ? "text-forge" : ""}`} disabled={!!j.revoked} onClick={() => setJudgeId(j.id)}>{j.name} <span className="text-xs text-muted">· {data.assignments.filter((a) => a.judge_id === j.id).length} teams</span></button>
-									{j.revoked ? <Chip tone="bad">revoked</Chip> : <button className="text-xs text-bad hover:underline" onClick={async () => { await api(`/admin/judges/${j.id}/revoke`, { method: "POST" }); reload(); }}>Revoke</button>}
-								</li>
-							))}
+							{data.judges.map((j) => {
+								const lock = data.locks.find((l) => l.judge_id === j.id);
+								return (
+									<li key={j.id} className="flex items-center justify-between gap-2 py-2.5">
+										<span>{j.name} <span className="text-xs text-muted">· {lock ? `reviewing ${teamName(lock.team_id)?.code ?? "a team"}` : "idle"}</span></span>
+										{j.revoked ? <Chip tone="bad">revoked</Chip> : <button className="text-xs text-bad hover:underline" onClick={async () => { await api(`/admin/judges/${j.id}/revoke`, { method: "POST" }); reload(); }}>Revoke</button>}
+									</li>
+								);
+							})}
 						</ul>
 					) : <Empty>No judges yet.</Empty>}
 				</Section>
 			</div>
-			<Section title="Assign teams" subtitle={judgeId ? `Tick the teams ${active.find((j) => j.id === judgeId)?.name} should judge.` : "Select a judge on the left."}>
-				{judgeId ? (
-					<div className="grid gap-2 sm:grid-cols-2">
-						{data.teams.map((t) => (
-							<label key={t.id} className="flex items-center gap-3 rounded-lg border border-line p-3 text-sm hover:border-muted">
-								<input type="checkbox" className="accent-[var(--color-forge)]" checked={assigned.has(t.id)} onChange={(e) => toggle(t.id, e.target.checked)} />
-								<span className="min-w-0"><span className="block truncate font-medium">{t.name}</span><span className="text-xs text-muted">{t.code} · {t.repo ?? "no repo"}</span></span>
-							</label>
-						))}
-					</div>
-				) : <Empty>No judge selected.</Empty>}
+			<Section title="Teams under review" subtitle="Judges pick teams themselves. A team stays locked to its judge until they submit final marks. Release a lock if a judge can't finish; their draft is kept.">
+				{error && <div className="mb-3"><Alert>{error}</Alert></div>}
+				{data.locks.length ? (
+					<ul className="divide-y divide-line text-sm">
+						{data.locks.map((l) => {
+							const t = teamName(l.team_id);
+							return (
+								<li key={l.team_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+									<span><b>{t?.code}</b> {t?.name} <span className="text-muted">→ {l.judge}</span> <span className="text-xs text-muted">since {new Date(l.locked_at).toLocaleString()}</span></span>
+									<button className="btn-ghost text-xs" onClick={() => release(l.team_id)}><Unlock size={13} /> Release</button>
+								</li>
+							);
+						})}
+					</ul>
+				) : <Empty>No team is being reviewed right now.</Empty>}
 			</Section>
 		</div>
 	);
 }
 
+type Invites = { sent: number; failed: string[] } | null;
+type Msg = { tone: "ok" | "bad" | "warn"; text: string; details?: string[] } | null;
+
+const inviteMsg = (base: string, inv: Invites): Msg =>
+	!inv ? { tone: "ok", text: base } : inv.failed.length ? { tone: "warn", text: `${base} Invites sent: ${inv.sent}, failed: ${inv.failed.length}.`, details: inv.failed } : { tone: "ok", text: `${base} Invite emails sent: ${inv.sent}.` };
+
+function MsgBox({ msg }: { msg: Msg }) {
+	if (!msg) return null;
+	return <Alert tone={msg.tone}>{msg.text}{msg.details && <ul className="mt-1 list-inside list-disc text-xs">{msg.details.map((d) => <li key={d}>{d}</li>)}</ul>}</Alert>;
+}
+
 function Import({ reload }: { reload: () => void }) {
+	const [f, setF] = useState({ code: "", name: "", leadName: "", leadEmail: "" });
+	const [invite, setInvite] = useState(true);
+	const [one, setOne] = useState<Msg>(null);
 	const [csv, setCsv] = useState("");
-	const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string; details?: string[] } | null>(null);
+	const [fileName, setFileName] = useState("");
+	const [csvInvite, setCsvInvite] = useState(false);
+	const [msg, setMsg] = useState<Msg>(null);
+	const [busy, setBusy] = useState(false);
+
+	const addOne = async (e: FormEvent) => {
+		e.preventDefault();
+		setOne(null); setBusy(true);
+		try {
+			const r = await api<{ code: string; invites: Invites }>("/admin/teams", { method: "POST", json: { ...f, code: f.code || undefined, invite } });
+			setOne(inviteMsg(`Saved ${f.name} as ${r.code}.`, r.invites));
+			setF({ code: "", name: "", leadName: "", leadEmail: "" });
+			reload();
+		} catch (err) { setOne({ tone: "bad", text: err instanceof Error ? err.message : "Failed" }); } finally { setBusy(false); }
+	};
 	const submit = async () => {
-		setMsg(null);
-		try { const r = await api<{ imported: number }>("/admin/teams/import", { method: "POST", body: csv, headers: { "content-type": "text/csv" } }); setMsg({ tone: "ok", text: `Imported ${r.imported} teams.` }); reload(); }
-		catch (e) { setMsg({ tone: "bad", text: e instanceof Error ? e.message : "Failed", details: (e as { details?: string[] }).details }); }
+		setMsg(null); setBusy(true);
+		try {
+			const r = await api<{ imported: number; invites: Invites }>(`/admin/teams/import${csvInvite ? "?invite=1" : ""}`, { method: "POST", body: csv, headers: { "content-type": "text/csv" } });
+			setMsg(inviteMsg(`Imported ${r.imported} teams.`, r.invites));
+			reload();
+		} catch (e) { setMsg({ tone: "bad", text: e instanceof Error ? e.message : "Failed", details: (e as { details?: string[] }).details }); } finally { setBusy(false); }
+	};
+	const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+
+	return (
+		<div className="grid gap-6 lg:grid-cols-2">
+			<Section title="Add a team lead" subtitle="Registers one team. The lead signs in with this email and gets a one-time code from SpaceMail.">
+				<form onSubmit={addOne} className="grid gap-3">
+					<div className="grid gap-3 sm:grid-cols-2">
+						<div><label className="label" htmlFor="t-name">Team name</label><input id="t-name" className="input" required value={f.name} onChange={set("name")} /></div>
+						<div><label className="label" htmlFor="t-code">Team code (optional)</label><input id="t-code" className="input font-mono" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Auto: DF-NN" value={f.code} onChange={set("code")} /></div>
+					</div>
+					<div><label className="label" htmlFor="t-lead">Lead name</label><input id="t-lead" className="input" required value={f.leadName} onChange={set("leadName")} /></div>
+					<div><label className="label" htmlFor="t-email">Lead email</label><input id="t-email" type="email" className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={f.leadEmail} onChange={set("leadEmail")} /></div>
+					<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} className="accent-[var(--color-forge)]" /> Email the lead a sign-in invitation</label>
+					<MsgBox msg={one} />
+					<button className="btn-primary w-fit" disabled={busy}><UserPlus size={15} /> Add team lead</button>
+				</form>
+			</Section>
+
+			<Section title="Upload a CSV" subtitle="Header row with team_name, lead_name, lead_email. team_code is optional; missing codes become DF-NN. Unstop headers like “Team Leader Email” also work. Re-uploading updates teams.">
+				<label className="btn-ghost mb-3 cursor-pointer"><Upload size={15} /> {fileName || "Choose CSV file"}<input type="file" accept=".csv,text/csv" className="sr-only" onChange={async (e) => { const file = e.target.files?.[0]; setFileName(file?.name ?? ""); setCsv(await file?.text() ?? ""); }} /></label>
+				<textarea className="input font-mono text-xs" autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={8} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={"team_name,lead_name,lead_email\nNight Owls,Asha R,asha@gmail.com"} />
+				<label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={csvInvite} onChange={(e) => setCsvInvite(e.target.checked)} className="accent-[var(--color-forge)]" /> Email every lead a sign-in invitation</label>
+				{msg && <div className="mt-3"><MsgBox msg={msg} /></div>}
+				<button className="btn-primary mt-3" disabled={!csv.trim() || busy} onClick={submit}><Upload size={15} /> Import</button>
+			</Section>
+		</div>
+	);
+}
+
+function MailTest() {
+	const [to, setTo] = useState("");
+	const [msg, setMsg] = useState<Msg>(null);
+	const [busy, setBusy] = useState(false);
+	const send = async (e: FormEvent) => {
+		e.preventDefault(); setBusy(true); setMsg(null);
+		try { await api("/admin/mail/test", { method: "POST", json: { to } }); setMsg({ tone: "ok", text: `Test email sent to ${to}. Check the inbox (and spam).` }); }
+		catch (err) { setMsg({ tone: "bad", text: err instanceof Error ? err.message : "Failed" }); } finally { setBusy(false); }
+	};
+	const check = async () => {
+		setBusy(true); setMsg(null);
+		try { await api("/admin/mail/check", { method: "POST" }); setMsg({ tone: "ok", text: "SpaceMail accepted the login. OTP emails can be sent." }); }
+		catch (err) { setMsg({ tone: "bad", text: err instanceof Error ? err.message : "Failed" }); } finally { setBusy(false); }
 	};
 	return (
-		<Section title="Import shortlisted teams" subtitle="CSV with a header row: team_code, team_name, lead_name, lead_email. Re-importing updates teams by team_code.">
-			<label className="btn-ghost mb-3 cursor-pointer"><Upload size={15} /> Choose CSV file<input type="file" accept=".csv,text/csv" className="sr-only" onChange={async (e) => setCsv(await e.target.files?.[0]?.text() ?? "")} /></label>
-			<textarea className="input font-mono text-xs" rows={10} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={"team_code,team_name,lead_name,lead_email\nDF-01,Night Owls,Asha R,asha@gmail.com"} />
-			{msg && <div className="mt-3"><Alert tone={msg.tone}>{msg.text}{msg.details && <ul className="mt-1 list-inside list-disc text-xs">{msg.details.map((d) => <li key={d}>{d}</li>)}</ul>}</Alert></div>}
-			<button className="btn-primary mt-3" disabled={!csv.trim()} onClick={submit}>Import</button>
+		<Section title="SpaceMail SMTP" action={<button type="button" className="btn-ghost" disabled={busy} onClick={check}>Check login</button>} subtitle="OTP and invite emails go out from technical@180dcvitc.org. Send a test to confirm the password is set correctly.">
+			<form onSubmit={send} className="flex flex-wrap items-end gap-3">
+				<div className="min-w-64 flex-1"><label className="label" htmlFor="mt-to">Send test to</label><input id="mt-to" type="email" required className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={to} onChange={(e) => setTo(e.target.value)} /></div>
+				<button className="btn-primary" disabled={busy}><Send size={15} /> {busy ? "Sending…" : "Send test"}</button>
+			</form>
+			{msg && <div className="mt-3"><MsgBox msg={msg} /></div>}
 		</Section>
 	);
 }
@@ -302,7 +384,7 @@ function GitHubHealth() {
 	const healthy = h.installed && !h.missing.length && !h.extra.length;
 	return (
 		<Section title="DoomBot GitHub App" subtitle="Must be installed on exactly the four challenge repositories." action={<button className="btn-ghost" onClick={load}><RefreshCw size={14} /> Recheck</button>}>
-			<Alert tone={healthy ? "ok" : "bad"}>{healthy ? "Healthy — the app can see exactly the four challenge repositories." : h.error ?? "The app's repository access does not match."}</Alert>
+			<Alert tone={healthy ? "ok" : "bad"}>{healthy ? "Healthy: the app can see exactly the four challenge repositories." : h.error ?? "The app's repository access does not match."}</Alert>
 			<ul className="mt-4 space-y-1.5 text-sm">
 				{h.repositories.map((r) => <li key={r} className="flex items-center gap-2"><Github size={14} /> {r} {h.extra.includes(r) && <Chip tone="bad">should not have access</Chip>}</li>)}
 				{h.missing.map((r) => <li key={r} className="flex items-center gap-2 text-bad"><Github size={14} /> {r} <Chip tone="bad">missing</Chip></li>)}

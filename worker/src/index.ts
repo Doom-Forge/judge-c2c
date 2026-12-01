@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
+import { allow, clientIp, rateLimit, tooMany } from "./lib/ratelimit";
 import { admin } from "./routes/admin";
 import { auth } from "./routes/auth";
 import { judge } from "./routes/judge";
@@ -19,6 +20,17 @@ app.use("/api/*", async (c, next) => {
 	}
 	await next();
 });
+
+// Rate limits per client IP: all API calls, plus a tighter budget for anything that changes data.
+// The scorer callback (/api/internal) is authenticated with its own token and never limited.
+app.use("/api/*", async (c, next) => {
+	if (c.req.path.startsWith("/api/internal/")) return next();
+	const ip = clientIp(c);
+	if (!(await allow(c.env, "RL_API", `api:${ip}`))) return tooMany(c);
+	if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !(await allow(c.env, "RL_WRITE", `write:${ip}`))) return tooMany(c);
+	await next();
+});
+app.use("/webhooks/*", rateLimit("RL_HOOK", "hook"));
 
 app.route("/api/auth", auth);
 app.route("/api/team", team);

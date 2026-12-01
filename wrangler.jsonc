@@ -1,19 +1,33 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "doomforge-arena-v2",
+  "account_id": "2d8e86c5870a28947cb3eea1e20a8d86",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/webhooks/*"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "doomforge-arena-v2", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "doomforge-arena-v2", "database_id": "1f355925-fc96-44ae-a20d-fa58e8b249a2", "preview_database_id": "local-dev-placeholder", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "DOCS", "bucket_name": "doomforge-arena-v2-docs" }],
   "vars": {
     "GITHUB_ORG": "180DC-VIT-CHENNAI",
+    "GITHUB_APP_ID": "5694667",
+    "GITHUB_APP_CLIENT_ID": "Iv23limPdkB3F9Ljoh6q",
+    "GITHUB_INSTALLATION_ID": "180469288",
     "CHALLENGE_REPOS": "borrowed_audiences,godavri_freights,mazhai-cover,pricingpulse",
-    "PUBLIC_URL": "http://localhost:8787",
+    "PUBLIC_URL": "https://doombot.180dcvitc.org",
     "MAIL_FROM": "technical@180dcvitc.org",
     "SMTP_HOST": "mail.spacemail.com",
     "SMTP_PORT": "465"
   },
+  // Cloudflare Workers Rate Limiting (per client IP; period must be 10 or 60 seconds).
+  "ratelimits": [
+    { "name": "RL_LOGIN", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
+    { "name": "RL_AUTH", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RL_API", "namespace_id": "4103", "simple": { "limit": 180, "period": 60 } },
+    { "name": "RL_WRITE", "namespace_id": "4104", "simple": { "limit": 40, "period": 60 } },
+    { "name": "RL_HOOK", "namespace_id": "4105", "simple": { "limit": 600, "period": 60 } }
+  ],
+  "services": [{ "binding": "SCORER", "service": "doomforge-scorer" }],
+  "routes": [{ "pattern": "doombot.180dcvitc.org", "custom_domain": true }],
   "observability": { "enabled": true }
 }

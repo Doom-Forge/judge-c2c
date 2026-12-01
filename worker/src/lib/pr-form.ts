@@ -13,9 +13,13 @@ const REQUIRED_FIELDS: Record<string, string> = {
 	issues: "Issues addressed",
 	run_steps: "How to run",
 	challenge: "Challenge checklist",
-	elevenlabs: "ElevenLabs integration",
 	design: "Design notes",
 	tests: "Tests",
+};
+
+/** Only checked when a PR is submitted as the team's final PR. */
+const FINAL_ONLY_FIELDS: Record<string, string> = {
+	elevenlabs: "ElevenLabs integration",
 };
 
 export type FormResult = { ok: boolean; errors: string[]; teamCode: string | null };
@@ -53,7 +57,7 @@ function meaningful(section: string): boolean {
 	return residue.length >= 3;
 }
 
-export function validatePrForm(body: string | null | undefined): FormResult {
+export function validatePrForm(body: string | null | undefined, opts: { final?: boolean } = {}): FormResult {
 	const text = (body ?? "").replace(/\r\n/g, "\n");
 	const errors: string[] = [];
 	if (!text.includes("<!-- field:team_code -->")) {
@@ -63,6 +67,13 @@ export function validatePrForm(body: string | null | undefined): FormResult {
 		const value = fieldText(text, field);
 		if (value === null) errors.push(`${label}: section is missing`);
 		else if (!meaningful(value)) errors.push(`${label}: not filled in`);
+	}
+	if (opts.final) {
+		for (const [field, label] of Object.entries(FINAL_ONLY_FIELDS)) {
+			const value = fieldText(text, field);
+			if (value === null) errors.push(`${label}: section is missing`);
+			else if (!meaningful(value)) errors.push(`${label}: required for the final PR`);
+		}
 	}
 	if (/- \[ \]/.test(text)) errors.push("Some checklist items or declarations are not ticked");
 	const code = fieldText(text, "team_code");

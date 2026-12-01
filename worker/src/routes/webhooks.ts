@@ -44,9 +44,12 @@ webhooks.post("/github", async (c) => {
 			.run();
 
 		if (["opened", "edited", "reopened"].includes(payload.action) && state === "open") {
-			const lines = form.ok
-				? ["✅ **DoomBot: PR form complete.** Your team lead can submit this PR for final evaluation from the DOOMFORGE dashboard."]
-				: ["⚠️ **DoomBot: PR form incomplete.** Edit the PR description and fill in:", "", ...form.errors.map((e) => `- ${e}`), "", "This PR cannot be submitted for final evaluation until the form is complete."];
+			const finalErrors = form.ok ? validatePrForm(pr.body, { final: true }).errors : [];
+			const lines = !form.ok
+				? ["⚠️ **DoomBot: PR form incomplete.** Edit the PR description and fill in:", "", ...form.errors.map((e) => `- ${e}`), "", "This PR cannot be submitted for final evaluation until the form is complete."]
+				: finalErrors.length
+					? ["✅ **DoomBot: PR form complete.**", "", "Before this PR can be submitted as your team's **final PR**, also fill in:", "", ...finalErrors.map((e) => `- ${e}`)]
+					: ["✅ **DoomBot: PR form complete.** Your team lead can submit this PR for final evaluation from the DOOMFORGE dashboard."];
 			if (!authorTeam) lines.push("", "ℹ️ The author's GitHub account is not linked to a DOOMFORGE team yet. Sign in to the dashboard and connect GitHub.");
 			c.executionCtx.waitUntil(commentOnce(c.env, repo, pr.number, FORM_MARKER, lines.join("\n")).catch((e) => console.error("form comment failed", String(e))));
 		}

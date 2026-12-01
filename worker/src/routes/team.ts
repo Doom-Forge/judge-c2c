@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { repos, type AppEnv } from "../env";
-import { hashPassword, randomToken } from "../lib/crypto";
+import { validatePrForm } from "../lib/pr-form";
+import { randomToken, sha256 } from "../lib/crypto";
 import { startEvaluation } from "../lib/evaluations";
 import { gh } from "../lib/github";
 import { audit, computeScores, setting } from "../lib/scores";
@@ -22,7 +23,7 @@ team.get("/", async (c) => {
 	const s = c.get("session");
 	const teamId = s.teamId!;
 	const [t, members, prs, final, evaluation, docs] = await c.env.DB.batch([
-		c.env.DB.prepare("SELECT id, code, name, lead_name, lead_email, repo, member_password_hash IS NOT NULL AS has_password FROM teams WHERE id = ?").bind(teamId),
+		c.env.DB.prepare("SELECT id, code, name, lead_name, lead_email, repo, (SELECT COUNT(*) FROM sessions m WHERE m.team_id = teams.id AND m.kind = 'member' AND m.expires_at > unixepoch() * 1000) AS member_sessions FROM teams WHERE id = ?").bind(teamId),
 		c.env.DB.prepare("SELECT login, role, linked_at FROM github_members WHERE team_id = ? ORDER BY linked_at").bind(teamId),
 		c.env.DB.prepare("SELECT repo, number, title, url, state, head_sha, author_login, form_ok, form_errors, updated_at FROM pull_requests WHERE team_id = ? ORDER BY updated_at DESC").bind(teamId),
 		c.env.DB.prepare("SELECT repo, pr_number, head_sha, submitted_by, submitted_at FROM final_submissions WHERE team_id = ?").bind(teamId),
@@ -59,13 +60,48 @@ team.post("/repo", leadOnly, async (c) => {
 	return c.json({ ok: true });
 });
 
-team.post("/password", leadOnly, async (c) => {
-	const parsed = z.object({ password: z.string().min(10, "Use at least 10 characters.").max(200) }).safeParse(await c.req.json().catch(() => null));
-	if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid password." }, 400);
-	await c.env.DB.prepare("UPDATE teams SET member_password_hash = ? WHERE id = ?").bind(await hashPassword(parsed.data.password), c.get("session").teamId).run();
-	// Changing the password signs out existing member sessions.
-	await c.env.DB.prepare("DELETE FROM sessions WHERE team_id = ? AND kind = 'member'").bind(c.get("session").teamId).run();
-	await audit(c.env, `team:${c.get("session").teamId}`, "password.set", {});
+const INVITE_DURATIONS = { "15m": 15, "1h": 60, "6h": 360, "24h": 1440 } as const;
+
+const liveInvite = (c: { env: AppEnv["Bindings"] }, teamId: string) =>
+	c.env.DB.prepare("SELECT created_at, expires_at, max_uses, uses FROM member_invites WHERE team_id = ? AND revoked = 0 AND expires_at > ? AND uses < max_uses ORDER BY created_at DESC LIMIT 1")
+		.bind(teamId, Date.now())
+		.first<{ created_at: number; expires_at: number; max_uses: number; uses: number }>();
+
+/** Current invite link status (the link itself is only shown once, when created). */
+team.get("/invite", leadOnly, async (c) => c.json({ invite: await liveInvite(c, c.get("session").teamId!) }));
+
+/** Creates a temporary member invite link. Any previous link stops working. */
+team.post("/invite", leadOnly, async (c) => {
+	const parsed = z.object({
+		duration: z.enum(Object.keys(INVITE_DURATIONS) as [keyof typeof INVITE_DURATIONS, ...(keyof typeof INVITE_DURATIONS)[]]),
+		maxUses: z.number().int().min(1).max(10),
+	}).safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: "Choose how long the link lasts and how many people can use it (1–10)." }, 400);
+	const teamId = c.get("session").teamId!;
+	const token = randomToken();
+	const now = Date.now();
+	const expiresAt = now + INVITE_DURATIONS[parsed.data.duration] * 60_000;
+	await c.env.DB.batch([
+		c.env.DB.prepare("UPDATE member_invites SET revoked = 1 WHERE team_id = ? AND revoked = 0").bind(teamId),
+		c.env.DB.prepare("INSERT INTO member_invites (token_hash, team_id, created_at, expires_at, max_uses) VALUES (?,?,?,?,?)").bind(await sha256(token), teamId, now, expiresAt, parsed.data.maxUses),
+	]);
+	await audit(c.env, `team:${teamId}`, "invite.create", parsed.data);
+	// Token goes in the URL fragment so it never reaches server logs or Referer headers.
+	return c.json({ url: `${c.env.PUBLIC_URL}/join#${token}`, expiresAt, maxUses: parsed.data.maxUses });
+});
+
+team.delete("/invite", leadOnly, async (c) => {
+	const teamId = c.get("session").teamId!;
+	await c.env.DB.prepare("UPDATE member_invites SET revoked = 1 WHERE team_id = ? AND revoked = 0").bind(teamId).run();
+	await audit(c.env, `team:${teamId}`, "invite.revoke", {});
+	return c.json({ ok: true });
+});
+
+/** Signs out every member session of the team (the lead stays signed in). */
+team.post("/members/signout", leadOnly, async (c) => {
+	const teamId = c.get("session").teamId!;
+	await c.env.DB.prepare("DELETE FROM sessions WHERE team_id = ? AND kind = 'member'").bind(teamId).run();
+	await audit(c.env, `team:${teamId}`, "members.signout", {});
 	return c.json({ ok: true });
 });
 
@@ -86,11 +122,17 @@ team.post("/final", leadOnly, async (c) => {
 	if (!pr.form_ok) return c.json({ error: "Complete the PR form on GitHub before submitting." }, 400);
 	// Freeze the exact commit GitHub reports right now.
 	let sha: string;
+	let prBody: string | null;
 	try {
-		sha = (await gh<{ head: { sha: string } }>(c.env, `/repos/${c.env.GITHUB_ORG}/${t.repo}/pulls/${parsed.data.prNumber}`)).head.sha;
+		const live = await gh<{ head: { sha: string }; body: string | null }>(c.env, `/repos/${c.env.GITHUB_ORG}/${t.repo}/pulls/${parsed.data.prNumber}`);
+		sha = live.head.sha;
+		prBody = live.body;
 	} catch {
 		return c.json({ error: "Could not reach GitHub to lock your PR. Try again." }, 502);
 	}
+	// The final PR must also have the sections that are optional on working PRs (ElevenLabs).
+	const finalForm = validatePrForm(prBody, { final: true });
+	if (!finalForm.ok) return c.json({ error: `Fix the PR form before submitting it as final: ${finalForm.errors.join("; ")}` }, 400);
 	const res = await c.env.DB.prepare("INSERT OR IGNORE INTO final_submissions (team_id, repo, pr_number, head_sha, submitted_by) VALUES (?,?,?,?,?)")
 		.bind(s.teamId, t.repo, parsed.data.prNumber, sha, String(s.githubId))
 		.run();

@@ -28,6 +28,14 @@ describe("PR form", () => {
 			expect(res.teamCode).toBe("DF-07");
 		});
 	}
+	it("ElevenLabs is optional on working PRs but required for the final PR", () => {
+		const noEleven = fill(template("mazhai-cover")).replace(/(<!-- field:elevenlabs -->)[\s\S]*?(\n## )/, "$1\n$2");
+		expect(validatePrForm(noEleven).ok).toBe(true);
+		const final = validatePrForm(noEleven, { final: true });
+		expect(final.ok).toBe(false);
+		expect(final.errors).toEqual(["ElevenLabs integration: required for the final PR"]);
+		expect(validatePrForm(fill(template("mazhai-cover")), { final: true }).ok).toBe(true);
+	});
 	it("rejects a PR without the form", () => {
 		expect(validatePrForm("fixed stuff").ok).toBe(false);
 	});
