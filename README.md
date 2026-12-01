@@ -1,5 +1,7 @@
 # Judge-C2C
 
+<img src="https://doombot.180dcvitc.org/icon-192.png" width="96" height="96" alt="DoomForge logo">
+
 GitHub engineering evaluation with immutable contracts, baseline comparison and
 evidence-backed human review. AI interprets evidence; it does not establish facts.
 
