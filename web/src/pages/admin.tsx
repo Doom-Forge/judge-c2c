@@ -10,7 +10,7 @@ type Team = { id: string; code: string; name: string; lead_name: string; lead_em
 type Judge = { id: string; name: string; revoked: number; created_at: string };
 type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; locks: { team_id: string; judge_id: string; judge: string; locked_at: number }[] };
 
-const TABS = ["Teams", "Judges", "Team leads", "Settings", "GitHub App"] as const;
+const TABS = ["Leaderboard", "Teams", "Judges", "Team leads", "Settings", "GitHub App"] as const;
 
 export function AdminPage() {
 	return <TokenGate kind="admin" title="Super admin">{(signOut) => <Console signOut={signOut} />}</TokenGate>;
@@ -37,11 +37,101 @@ function Console({ signOut }: { signOut: () => void }) {
 					<>
 						{tab === "Teams" && <Teams data={data} reload={load} />}
 						{tab === "Judges" && <Judges data={data} reload={load} />}
+						{tab === "Leaderboard" && <Leaderboard data={data} reload={load} />}
 						{tab === "Team leads" && <Import reload={load} />}
 						{tab === "Settings" && <div className="space-y-6"><Settings data={data} reload={load} /><MailTest /></div>}
 						{tab === "GitHub App" && <GitHubHealth />}
 					</>
 				)}
+			</div>
+		</div>
+	);
+}
+
+type RankBy = "total" | "automated";
+
+/** Live ranking. Before judging finishes, rank by the automated /40 score; afterwards by the total /100. */
+function Leaderboard({ data, reload }: { data: Overview; reload: () => void }) {
+	const hasTotals = data.teams.some((t) => t.score.total !== null);
+	// Automated scores arrive first; switch to Total once judging is done.
+	const [by, setBy] = useState<RankBy>("automated");
+	const [repo, setRepo] = useState<string>("all");
+	useEffect(() => {
+		const id = setInterval(reload, 30_000);
+		return () => clearInterval(id);
+	}, [reload]);
+
+	const max = by === "total" ? 100 : 40;
+	const value = (t: Team) => (by === "total" ? t.score.total : t.score.automated);
+	const pool = data.teams.filter((t) => repo === "all" || t.repo === repo);
+	const scored = pool.filter((t) => value(t) !== null).sort((a, b) => value(b)! - value(a)! || a.code.localeCompare(b.code));
+	const unscored = pool.filter((t) => value(t) === null).sort((a, b) => a.code.localeCompare(b.code));
+	// Competition ranking: equal scores share a rank (1, 2, 2, 4).
+	const ranks: number[] = [];
+	scored.forEach((t, i) => ranks.push(i > 0 && value(t) === value(scored[i - 1]!) ? ranks[i - 1]! : i + 1));
+	const medal = (r: number) => (r === 1 ? "border-l-[#f5c542]" : r === 2 ? "border-l-[#c9d1d9]" : r === 3 ? "border-l-[#cd8a4f]" : "border-l-transparent");
+	const pct = (v: number) => `${Math.max(2, Math.min(100, (v / max) * 100))}%`;
+
+	return (
+		<div className="space-y-6">
+			<div className="grid gap-4 sm:grid-cols-4">
+				<Stat label="Ranked" value={scored.length} tone="forge" />
+				<Stat label="Waiting for a score" value={unscored.length} />
+				<Stat label="Top score" value={scored[0] ? `${value(scored[0])} / ${max}` : "-"} />
+				<Stat label="Average" value={scored.length ? `${(scored.reduce((s, t) => s + value(t)!, 0) / scored.length).toFixed(1)} / ${max}` : "-"} />
+			</div>
+
+			<div className="flex flex-wrap items-center gap-3">
+				<div className="flex gap-1 rounded-sm border border-line bg-panel p-1" role="tablist" aria-label="Rank by">
+					{([["automated", "Automated /40"], ["total", "Total /100"]] as const).map(([k, label]) => (
+						<button key={k} role="tab" aria-selected={by === k} onClick={() => setBy(k)}
+							className={`display rounded-sm px-3 py-1.5 text-xs transition ${by === k ? "bg-forge-soft text-forge ring-1 ring-inset ring-forge/40" : "text-muted hover:text-text"}`}>{label}</button>
+					))}
+				</div>
+				<select className="input w-auto" value={repo} onChange={(e) => setRepo(e.target.value)} aria-label="Filter by repository">
+					<option value="all">All repositories</option>
+					{data.repos.map((r) => <option key={r} value={r}>{r}</option>)}
+				</select>
+				<span className="ml-auto text-xs text-muted">Updates every 30 s{by === "total" && !hasTotals ? " · No totals yet: totals need document and judge marks" : ""}</span>
+			</div>
+
+			<div className="card overflow-x-auto">
+				<table className="w-full min-w-[760px] text-sm">
+					<thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
+						<tr>{["Rank", "Team", "Repo", by === "total" ? "Total /100" : "Automated /40", "Auto", "Doc", "Judge"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+					</thead>
+					<tbody className="divide-y divide-line">
+						{scored.map((t, i) => (
+							<tr key={t.id} className={`border-l-4 ${medal(ranks[i]!)}`}>
+								<td className="px-4 py-3 font-mono text-lg font-semibold">{ranks[i]}</td>
+								<td className="px-4 py-3"><div className="font-medium">{t.name}</div><div className="text-xs text-muted">{t.code}</div></td>
+								<td className="px-4 py-3 font-mono text-xs">{t.repo ?? "-"}</td>
+								<td className="px-4 py-3">
+									<div className="flex items-center gap-3">
+										<span className="w-14 font-mono font-semibold text-forge">{value(t)}</span>
+										<div className="h-1.5 w-32 rounded-full bg-raised"><div className="h-1.5 rounded-full bg-forge" style={{ width: pct(value(t)!) }} /></div>
+									</div>
+								</td>
+								<ScoreCell v={t.score.automated} o={t.score.automatedOverridden} />
+								<ScoreCell v={t.score.document} o={t.score.documentOverridden} />
+								<ScoreCell v={t.score.judge} o={t.score.judgeOverridden} n={t.score.judgeCount} />
+							</tr>
+						))}
+						{unscored.map((t) => (
+							<tr key={t.id} className="text-muted">
+								<td className="px-4 py-3 font-mono">-</td>
+								<td className="px-4 py-3"><div>{t.name}</div><div className="text-xs">{t.code}</div></td>
+								<td className="px-4 py-3 font-mono text-xs">{t.repo ?? "-"}</td>
+								<td className="px-4 py-3" colSpan={4}>
+									{by === "total" && t.score.automated !== null
+										? `Automated ${t.score.automated} / 40 · waiting for document and judge marks`
+										: t.final_pr ? <StatusChip status={t.eval_status} /> : "No final PR yet"}
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+				{pool.length === 0 && <div className="p-6"><Empty>No teams{repo !== "all" ? " on this repository" : ""} yet.</Empty></div>}
 			</div>
 		</div>
 	);
