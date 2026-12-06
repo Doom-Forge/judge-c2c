@@ -123,12 +123,17 @@ team.post("/final", leadOnly, async (c) => {
 	// Freeze the exact commit GitHub reports right now.
 	let sha: string;
 	let prBody: string | null;
-	try {
-		const live = await gh<{ head: { sha: string }; body: string | null }>(c.env, `/repos/${c.env.GITHUB_ORG}/${t.repo}/pulls/${parsed.data.prNumber}`);
+	{
+		let live: { head: { sha: string }; body: string | null } | null = null;
+		// GitHub blips are retried here so the team's single click goes through.
+		for (const wait of [0, 700, 2_000, 4_000]) {
+			if (wait) await new Promise((r) => setTimeout(r, wait));
+			try { live = await gh<{ head: { sha: string }; body: string | null }>(c.env, `/repos/${c.env.GITHUB_ORG}/${t.repo}/pulls/${parsed.data.prNumber}`); break; }
+			catch (e) { console.error("final: github lookup failed", String(e)); }
+		}
+		if (!live) return c.json({ error: "GitHub is not responding right now. Your PR is not submitted yet; please try again in a minute." }, 502);
 		sha = live.head.sha;
 		prBody = live.body;
-	} catch {
-		return c.json({ error: "Could not reach GitHub to lock your PR. Try again." }, 502);
 	}
 	// The final PR must also have the sections that are optional on working PRs (ElevenLabs).
 	const finalForm = validatePrForm(prBody, { final: true });

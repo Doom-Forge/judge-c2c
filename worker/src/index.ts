@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { allow, clientIp, rateLimit, tooMany } from "./lib/ratelimit";
+import { getCookie } from "hono/cookie";
+import { sha256 } from "./lib/crypto";
+import { sweepEvaluations } from "./lib/evaluations";
 import { admin } from "./routes/admin";
 import { auth } from "./routes/auth";
 import { judge } from "./routes/judge";
@@ -25,9 +28,12 @@ app.use("/api/*", async (c, next) => {
 // The scorer callback (/api/internal) is authenticated with its own token and never limited.
 app.use("/api/*", async (c, next) => {
 	if (c.req.path.startsWith("/api/internal/")) return next();
-	const ip = clientIp(c);
-	if (!(await allow(c.env, "RL_API", `api:${ip}`))) return tooMany(c);
-	if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !(await allow(c.env, "RL_WRITE", `write:${ip}`))) return tooMany(c);
+	// Signed-in users are limited per session, not per IP: whole teams sit behind one
+	// college Wi-Fi address and must never block each other at the deadline.
+	const sess = getCookie(c, "df_session");
+	const who = sess && /^[a-f0-9]{64}$/.test(sess) ? `s:${(await sha256(sess)).slice(0, 32)}` : `ip:${clientIp(c)}`;
+	if (!(await allow(c.env, "RL_API", `api:${who}`))) return tooMany(c);
+	if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !(await allow(c.env, "RL_WRITE", `write:${who}`))) return tooMany(c);
 	await next();
 });
 app.use("/webhooks/*", rateLimit("RL_HOOK", "hook"));
@@ -46,4 +52,10 @@ app.onError((err, c) => {
 	return c.json({ error: "Something went wrong. Please try again." }, 500);
 });
 
-export default app;
+export default {
+	fetch: app.fetch,
+	// Every minute: re-send any evaluation whose hand-off or result went missing.
+	async scheduled(_event: ScheduledController, env: AppEnv["Bindings"], ctx: ExecutionContext) {
+		ctx.waitUntil(sweepEvaluations(env));
+	},
+};
