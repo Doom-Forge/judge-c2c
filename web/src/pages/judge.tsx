@@ -158,7 +158,7 @@ function PrEvaluation({ d, teamId, onDone }: { d: Detail; teamId: string; onDone
 	};
 
 	return (
-		<Section title="PR evaluation" subtitle="Out of 50. Submitting final marks locks them and releases the PR; the super admin can reopen them."
+		<Section title="PR evaluation"
 			action={d.prMarks?.submitted ? <Chip tone="ok"><Lock size={11} /> Submitted</Chip> : d.prLockedByMe ? <Chip tone="forge"><UserCheck size={11} /> Locked to you</Chip> : null}>
 			{d.finalSubmission ? (
 				<a href={d.finalSubmission.url ?? "#"} target="_blank" rel="noreferrer" className="mb-4 flex items-center gap-2 font-medium hover:text-forge">
