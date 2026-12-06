@@ -8,7 +8,8 @@ export type TeamScore = {
 	documentOverridden: boolean;
 	judge: number | null;            // /50
 	judgeOverridden: boolean;
-	judgeCount: number;
+	judgeCount: number;              // submitted PR evaluations
+	documentCount: number;           // submitted document reviews
 	total: number | null;            // /100, only when all three parts exist
 };
 
@@ -18,16 +19,23 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 export async function computeScores(env: Env, teamId?: string): Promise<Map<string, TeamScore>> {
 	const where = teamId ? "WHERE t.id = ?" : "";
 	const bind = teamId ? [teamId] : [];
-	const [teams, evals, marks, overrides] = await env.DB.batch([
+	const [teams, evals, prMarks, docMarks, overrides] = await env.DB.batch([
 		env.DB.prepare(`SELECT t.id FROM teams t ${where}`).bind(...bind),
 		env.DB.prepare(
 			`SELECT e.team_id, e.score FROM evaluations e JOIN final_submissions f ON f.team_id = e.team_id AND f.head_sha = e.head_sha
 			 WHERE e.status = 'scored' AND e.attempt = (SELECT MAX(attempt) FROM evaluations x WHERE x.team_id = e.team_id AND x.status IN ('scored','error'))
 			 ${teamId ? "AND e.team_id = ?" : ""}`,
 		).bind(...bind),
+		// Judge /50 = average over judges of the 5-part PR rubric total.
 		env.DB.prepare(
-			`SELECT m.team_id, AVG(m.judge_score) AS judge, AVG(m.document_score) AS doc, COUNT(*) AS n
-			 FROM judge_marks m JOIN judges j ON j.id = m.judge_id AND j.revoked = 0
+			`SELECT m.team_id, AVG(m.new_features + m.relevance + m.ui_ux + m.security + m.presentation) AS judge, COUNT(*) AS n
+			 FROM pr_marks m JOIN judges j ON j.id = m.judge_id AND j.revoked = 0
+			 WHERE m.submitted = 1 ${teamId ? "AND m.team_id = ?" : ""} GROUP BY m.team_id`,
+		).bind(...bind),
+		// Document /10 = average of the separate document reviews.
+		env.DB.prepare(
+			`SELECT m.team_id, AVG(m.score) AS doc, COUNT(*) AS n
+			 FROM doc_marks m JOIN judges j ON j.id = m.judge_id AND j.revoked = 0
 			 WHERE m.submitted = 1 ${teamId ? "AND m.team_id = ?" : ""} GROUP BY m.team_id`,
 		).bind(...bind),
 		env.DB.prepare(
@@ -37,17 +45,22 @@ export async function computeScores(env: Env, teamId?: string): Promise<Map<stri
 	]);
 	const out = new Map<string, TeamScore>();
 	for (const { id } of teams!.results as { id: string }[]) {
-		out.set(id, { teamId: id, automated: null, automatedOverridden: false, document: null, documentOverridden: false, judge: null, judgeOverridden: false, judgeCount: 0, total: null });
+		out.set(id, { teamId: id, automated: null, automatedOverridden: false, document: null, documentOverridden: false, judge: null, judgeOverridden: false, judgeCount: 0, documentCount: 0, total: null });
 	}
 	for (const e of evals!.results as { team_id: string; score: number }[]) {
 		const s = out.get(e.team_id);
 		if (s) s.automated = round1(e.score);
 	}
-	for (const m of marks!.results as { team_id: string; judge: number | null; doc: number | null; n: number }[]) {
+	for (const m of prMarks!.results as { team_id: string; judge: number | null; n: number }[]) {
 		const s = out.get(m.team_id);
 		if (!s) continue;
 		s.judgeCount = m.n;
 		s.judge = m.judge === null ? null : round1(m.judge);
+	}
+	for (const m of docMarks!.results as { team_id: string; doc: number | null; n: number }[]) {
+		const s = out.get(m.team_id);
+		if (!s) continue;
+		s.documentCount = m.n;
 		s.document = m.doc === null ? null : round1(m.doc);
 	}
 	for (const o of overrides!.results as { team_id: string; part: "automated" | "document" | "judge"; value: number }[]) {

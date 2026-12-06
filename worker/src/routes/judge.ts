@@ -4,61 +4,96 @@ import type { AppEnv } from "../env";
 import { audit, computeScores } from "../lib/scores";
 import { requireKind } from "../lib/session";
 
+/**
+ * Judging is two independent tasks any judge can pick up:
+ * - "pr":  PR evaluation, 50 marks from a 5-part rubric (RUBRIC below)
+ * - "doc": analysis document, 10 marks
+ * Each task is claimed, locked to that judge, and released when they submit final marks.
+ * A judge can hold at most one lock per task at a time.
+ */
 export const judge = new Hono<AppEnv>();
 judge.use("*", requireKind("judge"));
 
+export const RUBRIC = [
+	{ key: "new_features", field: "newFeatures", label: "New features", max: 25 },
+	{ key: "relevance", field: "relevance", label: "Relevance of features to the problem statement, and scalability", max: 5 },
+	{ key: "ui_ux", field: "uiUx", label: "UI and UX", max: 10 },
+	{ key: "security", field: "security", label: "Security", max: 5 },
+	{ key: "presentation", field: "presentation", label: "Presentation", max: 5 },
+] as const;
+
+type Task = "pr" | "doc";
+const TASK = z.enum(["pr", "doc"]);
+const MARKS_TABLE: Record<Task, string> = { pr: "pr_marks", doc: "doc_marks" };
 type Ctx = { env: AppEnv["Bindings"] };
 
-/** The judge may open a team they currently hold the lock for, or one they already marked (read-only). */
+const holdsLock = (c: Ctx, judgeId: string, teamId: string, task: Task) =>
+	c.env.DB.prepare("SELECT 1 AS ok FROM review_locks WHERE team_id = ? AND judge_id = ? AND task = ?").bind(teamId, judgeId, task).first();
+
+/** A judge may open a team they are reviewing (either task) or have already marked (read-only). */
 const canView = (c: Ctx, judgeId: string, teamId: string) =>
 	c.env.DB.prepare(
-		"SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM judge_locks WHERE team_id = ?1 AND judge_id = ?2) OR EXISTS (SELECT 1 FROM judge_marks WHERE team_id = ?1 AND judge_id = ?2)",
+		`SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM review_locks WHERE team_id = ?1 AND judge_id = ?2)
+		   OR EXISTS (SELECT 1 FROM pr_marks WHERE team_id = ?1 AND judge_id = ?2)
+		   OR EXISTS (SELECT 1 FROM doc_marks WHERE team_id = ?1 AND judge_id = ?2)`,
 	)
 		.bind(teamId, judgeId)
 		.first();
 
-const holdsLock = (c: Ctx, judgeId: string, teamId: string) =>
-	c.env.DB.prepare("SELECT 1 AS ok FROM judge_locks WHERE team_id = ? AND judge_id = ?").bind(teamId, judgeId).first();
-
-/** Every team with a final submission, with who (if anyone) is reviewing it right now. */
+/** Every team with a final PR or a document, with the status of both tasks for this judge. */
 judge.get("/teams", async (c) => {
 	const judgeId = c.get("session").judgeId!;
 	const me = await c.env.DB.prepare("SELECT name FROM judges WHERE id = ?").bind(judgeId).first<{ name: string }>();
 	const rows = await c.env.DB.prepare(
-		`SELECT t.id, t.code, t.name, t.repo, f.pr_number, m.judge_score, m.document_score, m.submitted,
+		`SELECT t.id, t.code, t.name, t.repo, f.pr_number,
 		  (SELECT COUNT(*) FROM documents d WHERE d.team_id = t.id) AS documents,
-		  (SELECT COUNT(*) FROM judge_marks x JOIN judges jx ON jx.id = x.judge_id AND jx.revoked = 0 WHERE x.team_id = t.id AND x.submitted = 1) AS reviews,
-		  l.judge_id = ?1 AS locked_by_me, CASE WHEN l.judge_id IS NOT NULL AND l.judge_id != ?1 THEN lj.name END AS locked_by, l.locked_at
-		 FROM teams t JOIN final_submissions f ON f.team_id = t.id
-		 LEFT JOIN judge_marks m ON m.team_id = t.id AND m.judge_id = ?1
-		 LEFT JOIN judge_locks l ON l.team_id = t.id
-		 LEFT JOIN judges lj ON lj.id = l.judge_id
+		  pm.submitted AS pr_submitted, (pm.judge_id IS NOT NULL) AS pr_started,
+		  dm.submitted AS doc_submitted, (dm.judge_id IS NOT NULL) AS doc_started,
+		  (SELECT COUNT(*) FROM pr_marks x JOIN judges jx ON jx.id = x.judge_id AND jx.revoked = 0 WHERE x.team_id = t.id AND x.submitted = 1) AS pr_reviews,
+		  (SELECT COUNT(*) FROM doc_marks x JOIN judges jx ON jx.id = x.judge_id AND jx.revoked = 0 WHERE x.team_id = t.id AND x.submitted = 1) AS doc_reviews,
+		  lp.judge_id = ?1 AS pr_locked_by_me, CASE WHEN lp.judge_id IS NOT NULL AND lp.judge_id != ?1 THEN jp.name END AS pr_locked_by,
+		  ld.judge_id = ?1 AS doc_locked_by_me, CASE WHEN ld.judge_id IS NOT NULL AND ld.judge_id != ?1 THEN jd.name END AS doc_locked_by
+		 FROM teams t
+		 LEFT JOIN final_submissions f ON f.team_id = t.id
+		 LEFT JOIN pr_marks pm ON pm.team_id = t.id AND pm.judge_id = ?1
+		 LEFT JOIN doc_marks dm ON dm.team_id = t.id AND dm.judge_id = ?1
+		 LEFT JOIN review_locks lp ON lp.team_id = t.id AND lp.task = 'pr'
+		 LEFT JOIN judges jp ON jp.id = lp.judge_id
+		 LEFT JOIN review_locks ld ON ld.team_id = t.id AND ld.task = 'doc'
+		 LEFT JOIN judges jd ON jd.id = ld.judge_id
+		 WHERE f.team_id IS NOT NULL OR EXISTS (SELECT 1 FROM documents d WHERE d.team_id = t.id)
 		 ORDER BY t.code`,
 	)
 		.bind(judgeId)
 		.all();
 	const scores = await computeScores(c.env);
-	return c.json({
-		judge: me,
-		teams: rows.results.map((r) => ({ ...r, automated: scores.get(String(r.id))?.automated ?? null })),
-	});
+	return c.json({ judge: me, rubric: RUBRIC, teams: rows.results.map((r) => ({ ...r, automated: scores.get(String(r.id))?.automated ?? null })) });
 });
 
-/** Start reviewing a team: locks it to this judge until they submit final marks. */
+/** Start a task on a team: locks that task to this judge until they submit final marks. */
 judge.post("/teams/:id/claim", async (c) => {
 	const judgeId = c.get("session").judgeId!;
 	const teamId = c.req.param("id");
-	const team = await c.env.DB.prepare("SELECT 1 AS ok FROM final_submissions WHERE team_id = ?").bind(teamId).first();
-	if (!team) return c.json({ error: "This team has not submitted a final PR yet." }, 400);
-	const done = await c.env.DB.prepare("SELECT submitted FROM judge_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId).first<{ submitted: number }>();
-	if (done?.submitted) return c.json({ error: "You already submitted marks for this team." }, 409);
-	const current = await c.env.DB.prepare("SELECT team_id FROM judge_locks WHERE judge_id = ?").bind(judgeId).first<{ team_id: string }>();
-	if (current && current.team_id !== teamId) return c.json({ error: "Finish the team you are reviewing (submit final marks) before picking another." }, 409);
+	const parsed = z.object({ task: TASK }).safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: "Choose PR evaluation or document review." }, 400);
+	const task = parsed.data.task;
+	if (task === "pr" && !(await c.env.DB.prepare("SELECT 1 AS ok FROM final_submissions WHERE team_id = ?").bind(teamId).first())) {
+		return c.json({ error: "This team has not submitted a final PR yet." }, 400);
+	}
+	if (task === "doc" && !(await c.env.DB.prepare("SELECT 1 AS ok FROM documents WHERE team_id = ?").bind(teamId).first())) {
+		return c.json({ error: "This team has not uploaded a document yet." }, 400);
+	}
+	const done = await c.env.DB.prepare(`SELECT submitted FROM ${MARKS_TABLE[task]} WHERE judge_id = ? AND team_id = ?`).bind(judgeId, teamId).first<{ submitted: number }>();
+	if (done?.submitted) return c.json({ error: "You already submitted marks for this." }, 409);
+	const current = await c.env.DB.prepare("SELECT team_id FROM review_locks WHERE judge_id = ? AND task = ?").bind(judgeId, task).first<{ team_id: string }>();
+	if (current && current.team_id !== teamId) {
+		return c.json({ error: `Finish the ${task === "pr" ? "PR evaluation" : "document review"} you already started (submit final marks) before picking another.` }, 409);
+	}
 	if (current) return c.json({ ok: true });
-	// The PRIMARY KEY on team_id makes this atomic: only one judge can win the lock.
-	const res = await c.env.DB.prepare("INSERT OR IGNORE INTO judge_locks (team_id, judge_id, locked_at) VALUES (?,?,?)").bind(teamId, judgeId, Date.now()).run();
-	if (!res.meta.changes) return c.json({ error: "Another judge is reviewing this team right now." }, 409);
-	await audit(c.env, `judge:${judgeId}`, "team.claim", { teamId });
+	// PRIMARY KEY (team_id, task) makes this atomic: only one judge can win the lock.
+	const res = await c.env.DB.prepare("INSERT OR IGNORE INTO review_locks (team_id, task, judge_id, locked_at) VALUES (?,?,?,?)").bind(teamId, task, judgeId, Date.now()).run();
+	if (!res.meta.changes) return c.json({ error: `Another judge is already ${task === "pr" ? "evaluating this PR" : "reviewing this document"}.` }, 409);
+	await audit(c.env, `judge:${judgeId}`, "review.claim", { teamId, task });
 	return c.json({ ok: true });
 });
 
@@ -66,15 +101,18 @@ judge.get("/teams/:id", async (c) => {
 	const judgeId = c.get("session").judgeId!;
 	const teamId = c.req.param("id");
 	if (!(await canView(c, judgeId, teamId))) return c.json({ error: "Pick this team first. It may be locked to another judge." }, 403);
-	const [t, final, evaluation, docs, prs, mine] = await c.env.DB.batch([
+	const [t, final, evaluation, docs, prs, pr, doc, locks] = await c.env.DB.batch([
 		c.env.DB.prepare("SELECT id, code, name, repo FROM teams WHERE id = ?").bind(teamId),
 		c.env.DB.prepare("SELECT f.repo, f.pr_number, f.head_sha, f.submitted_at, p.url, p.title FROM final_submissions f LEFT JOIN pull_requests p ON p.repo = f.repo AND p.number = f.pr_number WHERE f.team_id = ?").bind(teamId),
 		c.env.DB.prepare("SELECT status, score, breakdown, error, finished_at FROM evaluations WHERE team_id = ? ORDER BY attempt DESC LIMIT 1").bind(teamId),
 		c.env.DB.prepare("SELECT id, version, filename, bytes, uploaded_at FROM documents WHERE team_id = ? ORDER BY version DESC").bind(teamId),
 		c.env.DB.prepare("SELECT number, title, url, state, author_login, form_ok FROM pull_requests WHERE team_id = ? ORDER BY number").bind(teamId),
-		c.env.DB.prepare("SELECT judge_score, document_score, remarks, submitted, updated_at FROM judge_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId),
+		c.env.DB.prepare("SELECT new_features, relevance, ui_ux, security, presentation, remarks, submitted, updated_at FROM pr_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId),
+		c.env.DB.prepare("SELECT score, remarks, submitted, updated_at FROM doc_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId),
+		c.env.DB.prepare("SELECT task FROM review_locks WHERE team_id = ? AND judge_id = ?").bind(teamId, judgeId),
 	]);
 	const ev = evaluation!.results[0] as { breakdown: string | null } | undefined;
+	const mine = new Set((locks!.results as { task: Task }[]).map((l) => l.task));
 	return c.json({
 		team: t!.results[0],
 		finalSubmission: final!.results[0] ?? null,
@@ -82,36 +120,67 @@ judge.get("/teams/:id", async (c) => {
 		automated: (await computeScores(c.env, teamId)).get(teamId)?.automated ?? null,
 		documents: docs!.results,
 		pullRequests: prs!.results,
-		marks: mine!.results[0] ?? null,
-		lockedByMe: Boolean(await holdsLock(c, judgeId, teamId)),
+		rubric: RUBRIC,
+		prMarks: pr!.results[0] ?? null,
+		docMarks: doc!.results[0] ?? null,
+		prLockedByMe: mine.has("pr"),
+		docLockedByMe: mine.has("doc"),
 	});
 });
 
-judge.put("/teams/:id/marks", async (c) => {
+const optionalMark = (max: number) => z.number().min(0).max(max).nullable();
+const prSchema = z.object({
+	newFeatures: optionalMark(25),
+	relevance: optionalMark(5),
+	uiUx: optionalMark(10),
+	security: optionalMark(5),
+	presentation: optionalMark(5),
+	remarks: z.string().max(5000),
+	submit: z.boolean(),
+});
+
+/** PR evaluation: 5-part rubric totalling 50. Draft saves keep the lock; final submit releases it. */
+judge.put("/teams/:id/pr-marks", async (c) => {
 	const judgeId = c.get("session").judgeId!;
 	const teamId = c.req.param("id");
-	if (!(await holdsLock(c, judgeId, teamId))) return c.json({ error: "You are not reviewing this team. Pick it from the list first." }, 403);
-	const parsed = z
-		.object({
-			judgeScore: z.number().min(0).max(50).nullable(),
-			documentScore: z.number().min(0).max(10).nullable(),
-			remarks: z.string().max(5000),
-			submit: z.boolean(),
-		})
-		.safeParse(await c.req.json().catch(() => null));
-	if (!parsed.success) return c.json({ error: "Judge marks must be 0–50 and document marks 0–10." }, 400);
+	if (!(await holdsLock(c, judgeId, teamId, "pr"))) return c.json({ error: "You are not evaluating this PR. Pick it from the list first." }, 403);
+	const parsed = prSchema.safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: `Marks must be within: ${RUBRIC.map((r) => `${r.label} 0-${r.max}`).join(", ")}.` }, 400);
 	const m = parsed.data;
-	if (m.submit && (m.judgeScore === null || m.documentScore === null)) return c.json({ error: "Enter both marks before submitting." }, 400);
-	const existing = await c.env.DB.prepare("SELECT submitted FROM judge_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId).first<{ submitted: number }>();
-	if (existing?.submitted) return c.json({ error: "You already submitted marks for this team. Ask the super admin to change them." }, 409);
+	if (m.submit && RUBRIC.some((r) => m[r.field] === null)) return c.json({ error: "Enter all five marks before submitting." }, 400);
+	const existing = await c.env.DB.prepare("SELECT submitted FROM pr_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId).first<{ submitted: number }>();
+	if (existing?.submitted) return c.json({ error: "You already submitted this PR evaluation. Ask the super admin to reopen it." }, 409);
 	const upsert = c.env.DB.prepare(
-		`INSERT INTO judge_marks (judge_id, team_id, judge_score, document_score, remarks, submitted, updated_at) VALUES (?,?,?,?,?,?, datetime('now'))
-		 ON CONFLICT(judge_id, team_id) DO UPDATE SET judge_score = excluded.judge_score, document_score = excluded.document_score, remarks = excluded.remarks, submitted = excluded.submitted, updated_at = excluded.updated_at`,
-	).bind(judgeId, teamId, m.judgeScore, m.documentScore, m.remarks, m.submit ? 1 : 0);
-	// Final marks release the lock in the same transaction.
+		`INSERT INTO pr_marks (judge_id, team_id, new_features, relevance, ui_ux, security, presentation, remarks, submitted, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?, datetime('now'))
+		 ON CONFLICT(judge_id, team_id) DO UPDATE SET new_features = excluded.new_features, relevance = excluded.relevance, ui_ux = excluded.ui_ux,
+		   security = excluded.security, presentation = excluded.presentation, remarks = excluded.remarks, submitted = excluded.submitted, updated_at = excluded.updated_at`,
+	).bind(judgeId, teamId, m.newFeatures, m.relevance, m.uiUx, m.security, m.presentation, m.remarks, m.submit ? 1 : 0);
 	if (m.submit) {
-		await c.env.DB.batch([upsert, c.env.DB.prepare("DELETE FROM judge_locks WHERE team_id = ? AND judge_id = ?").bind(teamId, judgeId)]);
-		await audit(c.env, `judge:${judgeId}`, "marks.submit", { teamId });
+		await c.env.DB.batch([upsert, c.env.DB.prepare("DELETE FROM review_locks WHERE team_id = ? AND judge_id = ? AND task = 'pr'").bind(teamId, judgeId)]);
+		await audit(c.env, `judge:${judgeId}`, "pr_marks.submit", { teamId });
+	} else await upsert.run();
+	return c.json({ ok: true });
+});
+
+/** Document review: one mark out of 10. */
+judge.put("/teams/:id/doc-marks", async (c) => {
+	const judgeId = c.get("session").judgeId!;
+	const teamId = c.req.param("id");
+	if (!(await holdsLock(c, judgeId, teamId, "doc"))) return c.json({ error: "You are not reviewing this document. Pick it from the list first." }, 403);
+	const parsed = z.object({ score: optionalMark(10), remarks: z.string().max(5000), submit: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: "Document marks must be 0-10." }, 400);
+	const m = parsed.data;
+	if (m.submit && m.score === null) return c.json({ error: "Enter the document mark before submitting." }, 400);
+	const existing = await c.env.DB.prepare("SELECT submitted FROM doc_marks WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId).first<{ submitted: number }>();
+	if (existing?.submitted) return c.json({ error: "You already submitted this document review. Ask the super admin to reopen it." }, 409);
+	const upsert = c.env.DB.prepare(
+		`INSERT INTO doc_marks (judge_id, team_id, score, remarks, submitted, updated_at) VALUES (?,?,?,?,?, datetime('now'))
+		 ON CONFLICT(judge_id, team_id) DO UPDATE SET score = excluded.score, remarks = excluded.remarks, submitted = excluded.submitted, updated_at = excluded.updated_at`,
+	).bind(judgeId, teamId, m.score, m.remarks, m.submit ? 1 : 0);
+	if (m.submit) {
+		await c.env.DB.batch([upsert, c.env.DB.prepare("DELETE FROM review_locks WHERE team_id = ? AND judge_id = ? AND task = 'doc'").bind(teamId, judgeId)]);
+		await audit(c.env, `judge:${judgeId}`, "doc_marks.submit", { teamId });
 	} else await upsert.run();
 	return c.json({ ok: true });
 });
@@ -119,8 +188,9 @@ judge.put("/teams/:id/marks", async (c) => {
 judge.get("/documents/:id", async (c) => {
 	const doc = await c.env.DB.prepare(
 		`SELECT d.r2_key, d.filename, d.content_type FROM documents d WHERE d.id = ?1 AND (
-		   EXISTS (SELECT 1 FROM judge_locks l WHERE l.team_id = d.team_id AND l.judge_id = ?2) OR
-		   EXISTS (SELECT 1 FROM judge_marks m WHERE m.team_id = d.team_id AND m.judge_id = ?2))`,
+		   EXISTS (SELECT 1 FROM review_locks l WHERE l.team_id = d.team_id AND l.judge_id = ?2) OR
+		   EXISTS (SELECT 1 FROM doc_marks m WHERE m.team_id = d.team_id AND m.judge_id = ?2) OR
+		   EXISTS (SELECT 1 FROM pr_marks m WHERE m.team_id = d.team_id AND m.judge_id = ?2))`,
 	)
 		.bind(c.req.param("id"), c.get("session").judgeId)
 		.first<{ r2_key: string; filename: string; content_type: string }>();

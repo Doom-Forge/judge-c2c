@@ -8,7 +8,7 @@ import { api, fmtDate, fmtScore } from "../lib/api";
 type Score = { automated: number | null; automatedOverridden: boolean; document: number | null; documentOverridden: boolean; judge: number | null; judgeOverridden: boolean; judgeCount: number; total: number | null };
 type Team = { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; github_members: number; prs: number; documents: number; final_pr: number | null; final_sha: string | null; eval_status: string | null; score: Score };
 type Judge = { id: string; name: string; revoked: number; created_at: string };
-type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; locks: { team_id: string; judge_id: string; judge: string; locked_at: number }[] };
+type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; locks: { team_id: string; task: "pr" | "doc"; judge_id: string; judge: string; locked_at: number }[] };
 
 const TABS = ["Leaderboard", "Teams", "Judges", "Team leads", "Settings", "GitHub App"] as const;
 
@@ -192,7 +192,7 @@ type TeamDetail = {
 	members: { login: string; role: string }[];
 	pullRequests: { number: number; title: string; url: string; state: string; author_login: string; form_ok: number }[];
 	evaluations: { id: string; attempt: number; head_sha: string; status: string; score: number | null; breakdown: unknown; error: string | null; created_at: string }[];
-	marks: { judge: string; judge_id: string; judge_score: number | null; document_score: number | null; remarks: string; submitted: number }[];
+	marks: { task: "pr" | "doc"; judge: string; judge_id: string; new_features: number | null; relevance: number | null; ui_ux: number | null; security: number | null; presentation: number | null; total: number | null; score: number | null; remarks: string; submitted: number }[];
 	documents: { id: string; version: number; filename: string }[];
 	overrides: { part: string; value: number; reason: string; at: string }[];
 	activity: { repo: string; actor_login: string; summary: string; at: string }[];
@@ -262,18 +262,39 @@ function TeamDrawer({ team, repos, onClose, reload }: { team: Team; repos: strin
 							</ul>
 						</Section>
 
-						<Section title="Judge marks">
-							{d.marks.length ? (
+						<Section title="PR evaluations (out of 50)">
+							{d.marks.some((m) => m.task === "pr") ? (
 								<ul className="space-y-2 text-sm">
-									{d.marks.map((m) => (
-										<li key={m.judge_id} className="rounded-lg border border-line p-3">
-											<div className="flex items-center justify-between"><span className="font-medium">{m.judge}</span><span className="font-mono">{m.judge_score ?? "-"}/50 · {m.document_score ?? "-"}/10 {m.submitted ? <Chip tone="ok">submitted</Chip> : <Chip tone="muted">draft</Chip>}</span></div>
-											{m.remarks && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{m.remarks}</p>}
-											{m.submitted ? <button className="mt-2 text-xs text-forge hover:underline" onClick={() => act(() => api("/admin/marks/reopen", { method: "POST", json: { judgeId: m.judge_id, teamId: team.id } }), "Reopened for the judge.")}>Reopen for editing</button> : null}
+									{d.marks.filter((m) => m.task === "pr").map((m) => (
+										<li key={`pr-${m.judge_id}`} className="rounded-lg border border-line p-3">
+											<div className="flex items-center justify-between"><span className="font-medium">{m.judge}</span><span className="font-mono">{m.total ?? "-"}/50 {m.submitted ? <Chip tone="ok">submitted</Chip> : <Chip tone="muted">draft</Chip>}</span></div>
+											<div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted sm:grid-cols-5">
+												<span>New features <b className="text-text">{m.new_features ?? "-"}</b>/25</span>
+												<span>Relevance & scalability <b className="text-text">{m.relevance ?? "-"}</b>/5</span>
+												<span>UI & UX <b className="text-text">{m.ui_ux ?? "-"}</b>/10</span>
+												<span>Security <b className="text-text">{m.security ?? "-"}</b>/5</span>
+												<span>Presentation <b className="text-text">{m.presentation ?? "-"}</b>/5</span>
+											</div>
+											{m.remarks && <p className="mt-2 whitespace-pre-wrap text-xs text-muted">{m.remarks}</p>}
+											{m.submitted ? <button className="mt-2 text-xs text-forge hover:underline" onClick={() => act(() => api("/admin/marks/reopen", { method: "POST", json: { judgeId: m.judge_id, teamId: team.id, task: "pr" } }), "PR evaluation reopened for the judge.")}>Reopen for editing</button> : null}
 										</li>
 									))}
 								</ul>
-							) : <Empty>No judge marks yet.</Empty>}
+							) : <Empty>No PR evaluations yet.</Empty>}
+						</Section>
+
+						<Section title="Document reviews (out of 10)">
+							{d.marks.some((m) => m.task === "doc") ? (
+								<ul className="space-y-2 text-sm">
+									{d.marks.filter((m) => m.task === "doc").map((m) => (
+										<li key={`doc-${m.judge_id}`} className="rounded-lg border border-line p-3">
+											<div className="flex items-center justify-between"><span className="font-medium">{m.judge}</span><span className="font-mono">{m.score ?? "-"}/10 {m.submitted ? <Chip tone="ok">submitted</Chip> : <Chip tone="muted">draft</Chip>}</span></div>
+											{m.remarks && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{m.remarks}</p>}
+											{m.submitted ? <button className="mt-2 text-xs text-forge hover:underline" onClick={() => act(() => api("/admin/marks/reopen", { method: "POST", json: { judgeId: m.judge_id, teamId: team.id, task: "doc" } }), "Document review reopened for the judge.")}>Reopen for editing</button> : null}
+										</li>
+									))}
+								</ul>
+							) : <Empty>No document reviews yet.</Empty>}
 						</Section>
 
 						<Section title="Pull requests & GitHub">
@@ -302,9 +323,9 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 		e.preventDefault(); setError(null);
 		try { const r = await api<{ name: string; token: string }>("/admin/judges", { method: "POST", json: { name } }); setIssued(r); setName(""); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
 	};
-	const release = async (teamId: string) => {
+	const release = async (teamId: string, task: "pr" | "doc") => {
 		setError(null);
-		try { await api(`/admin/locks/${teamId}/release`, { method: "POST" }); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
+		try { await api(`/admin/locks/${teamId}/release?task=${task}`, { method: "POST" }); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
 	};
 
 	return (
@@ -318,10 +339,10 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 					{data.judges.length ? (
 						<ul className="divide-y divide-line text-sm">
 							{data.judges.map((j) => {
-								const lock = data.locks.find((l) => l.judge_id === j.id);
+								const held = data.locks.filter((l) => l.judge_id === j.id);
 								return (
 									<li key={j.id} className="flex items-center justify-between gap-2 py-2.5">
-										<span>{j.name} <span className="text-xs text-muted">· {lock ? `reviewing ${teamName(lock.team_id)?.code ?? "a team"}` : "idle"}</span></span>
+										<span>{j.name} <span className="text-xs text-muted">· {held.length ? held.map((l) => `${l.task === "pr" ? "PR" : "document"} of ${teamName(l.team_id)?.code ?? "a team"}`).join(", ") : "idle"}</span></span>
 										{j.revoked ? <Chip tone="bad">revoked</Chip> : <button className="text-xs text-bad hover:underline" onClick={async () => { await api(`/admin/judges/${j.id}/revoke`, { method: "POST" }); reload(); }}>Revoke</button>}
 									</li>
 								);
@@ -330,16 +351,16 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 					) : <Empty>No judges yet.</Empty>}
 				</Section>
 			</div>
-			<Section title="Teams under review" subtitle="Judges pick teams themselves. A team stays locked to its judge until they submit final marks. Release a lock if a judge can't finish; their draft is kept.">
+			<Section title="Teams under review" subtitle="Judges pick work themselves. PR evaluations and document reviews are locked separately, each until the judge submits final marks. Release a lock if a judge can't finish; their draft is kept.">
 				{error && <div className="mb-3"><Alert>{error}</Alert></div>}
 				{data.locks.length ? (
 					<ul className="divide-y divide-line text-sm">
 						{data.locks.map((l) => {
 							const t = teamName(l.team_id);
 							return (
-								<li key={l.team_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-									<span><b>{t?.code}</b> {t?.name} <span className="text-muted">→ {l.judge}</span> <span className="text-xs text-muted">since {new Date(l.locked_at).toLocaleString()}</span></span>
-									<button className="btn-ghost text-xs" onClick={() => release(l.team_id)}><Unlock size={13} /> Release</button>
+								<li key={`${l.team_id}-${l.task}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+									<span><Chip tone={l.task === "pr" ? "forge" : "muted"}>{l.task === "pr" ? "PR evaluation" : "Document"}</Chip> <b>{t?.code}</b> {t?.name} <span className="text-muted">→ {l.judge}</span> <span className="text-xs text-muted">since {new Date(l.locked_at).toLocaleString()}</span></span>
+									<button className="btn-ghost text-xs" onClick={() => release(l.team_id, l.task)}><Unlock size={13} /> Release</button>
 								</li>
 							);
 						})}

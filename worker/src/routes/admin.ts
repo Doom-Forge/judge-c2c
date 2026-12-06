@@ -27,7 +27,7 @@ admin.get("/overview", async (c) => {
 		),
 		c.env.DB.prepare("SELECT key, value FROM settings"),
 		c.env.DB.prepare("SELECT id, name, revoked, created_at FROM judges ORDER BY created_at"),
-		c.env.DB.prepare("SELECT l.team_id, l.judge_id, j.name AS judge, l.locked_at FROM judge_locks l JOIN judges j ON j.id = l.judge_id"),
+		c.env.DB.prepare("SELECT l.team_id, l.task, l.judge_id, j.name AS judge, l.locked_at FROM review_locks l JOIN judges j ON j.id = l.judge_id ORDER BY l.locked_at"),
 	]);
 	const scores = await computeScores(c.env);
 	return c.json({
@@ -45,7 +45,14 @@ admin.get("/teams/:id", async (c) => {
 		c.env.DB.prepare("SELECT login, role, linked_at FROM github_members WHERE team_id = ?").bind(id),
 		c.env.DB.prepare("SELECT repo, number, title, url, state, author_login, head_sha, form_ok, form_errors, updated_at FROM pull_requests WHERE team_id = ? ORDER BY number").bind(id),
 		c.env.DB.prepare("SELECT id, attempt, head_sha, status, score, breakdown, error, created_at, finished_at FROM evaluations WHERE team_id = ? ORDER BY attempt DESC").bind(id),
-		c.env.DB.prepare("SELECT j.name AS judge, m.judge_id, m.judge_score, m.document_score, m.remarks, m.submitted, m.updated_at FROM judge_marks m JOIN judges j ON j.id = m.judge_id WHERE m.team_id = ?").bind(id),
+		c.env.DB.prepare(
+			`SELECT 'pr' AS task, j.name AS judge, m.judge_id, m.new_features, m.relevance, m.ui_ux, m.security, m.presentation,
+			   (m.new_features + m.relevance + m.ui_ux + m.security + m.presentation) AS total, NULL AS score, m.remarks, m.submitted, m.updated_at
+			 FROM pr_marks m JOIN judges j ON j.id = m.judge_id WHERE m.team_id = ?1
+			 UNION ALL
+			 SELECT 'doc', j.name, m.judge_id, NULL, NULL, NULL, NULL, NULL, NULL, m.score, m.remarks, m.submitted, m.updated_at
+			 FROM doc_marks m JOIN judges j ON j.id = m.judge_id WHERE m.team_id = ?1`,
+		).bind(id),
 		c.env.DB.prepare("SELECT id, version, filename, bytes, uploaded_at FROM documents WHERE team_id = ? ORDER BY version DESC").bind(id),
 		c.env.DB.prepare("SELECT part, value, reason, at FROM overrides WHERE team_id = ? ORDER BY id DESC").bind(id),
 		c.env.DB.prepare("SELECT repo, actor_login, event, summary, at FROM activity WHERE team_id = ? ORDER BY id DESC LIMIT 200").bind(id),
@@ -215,18 +222,19 @@ admin.post("/overrides", async (c) => {
 	return c.json({ ok: true });
 });
 
-/** Admin can reopen a judge's submitted marks so the judge can edit them. */
+/** Admin can reopen a judge's submitted PR evaluation or document review so the judge can edit it. */
 admin.post("/marks/reopen", async (c) => {
-	const parsed = z.object({ judgeId: z.string(), teamId: z.string() }).safeParse(await body(c));
+	const parsed = z.object({ judgeId: z.string(), teamId: z.string(), task: z.enum(["pr", "doc"]) }).safeParse(await body(c));
 	if (!parsed.success) return c.json({ error: "Invalid request." }, 400);
-	const { judgeId, teamId } = parsed.data;
-	// Reopening hands the team back to that judge, so the lock must be free.
-	const lock = await c.env.DB.prepare("SELECT team_id, judge_id FROM judge_locks WHERE team_id = ? OR judge_id = ?").bind(teamId, judgeId).all<{ team_id: string; judge_id: string }>();
-	const clash = lock.results.find((l) => !(l.team_id === teamId && l.judge_id === judgeId));
-	if (clash) return c.json({ error: clash.team_id === teamId ? "Another judge is reviewing this team right now. Release that lock first." : "This judge is reviewing another team. They must finish it (or you release it) first." }, 409);
+	const { judgeId, teamId, task } = parsed.data;
+	const table = task === "pr" ? "pr_marks" : "doc_marks";
+	// Reopening hands this task back to that judge, so the task's lock must be free.
+	const locks = await c.env.DB.prepare("SELECT team_id, judge_id FROM review_locks WHERE task = ? AND (team_id = ? OR judge_id = ?)").bind(task, teamId, judgeId).all<{ team_id: string; judge_id: string }>();
+	const clash = locks.results.find((l) => !(l.team_id === teamId && l.judge_id === judgeId));
+	if (clash) return c.json({ error: clash.team_id === teamId ? "Another judge is working on this right now. Release that lock first." : "This judge is working on another team for this task. They must finish it (or you release it) first." }, 409);
 	await c.env.DB.batch([
-		c.env.DB.prepare("UPDATE judge_marks SET submitted = 0 WHERE judge_id = ? AND team_id = ?").bind(judgeId, teamId),
-		c.env.DB.prepare("INSERT OR IGNORE INTO judge_locks (team_id, judge_id, locked_at) VALUES (?,?,?)").bind(teamId, judgeId, Date.now()),
+		c.env.DB.prepare(`UPDATE ${table} SET submitted = 0 WHERE judge_id = ? AND team_id = ?`).bind(judgeId, teamId),
+		c.env.DB.prepare("INSERT OR IGNORE INTO review_locks (team_id, task, judge_id, locked_at) VALUES (?,?,?,?)").bind(teamId, task, judgeId, Date.now()),
 	]);
 	await audit(c.env, "admin", "marks.reopen", parsed.data);
 	return c.json({ ok: true });
@@ -256,16 +264,18 @@ admin.post("/judges/:id/revoke", async (c) => {
 	await c.env.DB.prepare("UPDATE judges SET revoked = 1 WHERE id = ?").bind(c.req.param("id")).run();
 	await c.env.DB.prepare("DELETE FROM sessions WHERE judge_id = ?").bind(c.req.param("id")).run();
 	// A revoked judge's in-progress team becomes free for other judges.
-	await c.env.DB.prepare("DELETE FROM judge_locks WHERE judge_id = ?").bind(c.req.param("id")).run();
+	await c.env.DB.prepare("DELETE FROM review_locks WHERE judge_id = ?").bind(c.req.param("id")).run();
 	await audit(c.env, "admin", "judge.revoke", { id: c.req.param("id") });
 	return c.json({ ok: true });
 });
 
-/** Frees a team that a judge is reviewing (e.g. the judge left). Their draft marks are kept. */
+/** Frees a PR evaluation or document review a judge has claimed (e.g. the judge left). Their draft marks are kept. */
 admin.post("/locks/:teamId/release", async (c) => {
-	const lock = await c.env.DB.prepare("DELETE FROM judge_locks WHERE team_id = ? RETURNING judge_id").bind(c.req.param("teamId")).first<{ judge_id: string }>();
-	if (!lock) return c.json({ error: "That team is not locked." }, 404);
-	await audit(c.env, "admin", "lock.release", { teamId: c.req.param("teamId"), judgeId: lock.judge_id });
+	const task = c.req.query("task");
+	if (task !== "pr" && task !== "doc") return c.json({ error: "Say which lock to release: task=pr or task=doc." }, 400);
+	const lock = await c.env.DB.prepare("DELETE FROM review_locks WHERE team_id = ? AND task = ? RETURNING judge_id").bind(c.req.param("teamId"), task).first<{ judge_id: string }>();
+	if (!lock) return c.json({ error: "That is not locked." }, 404);
+	await audit(c.env, "admin", "lock.release", { teamId: c.req.param("teamId"), task, judgeId: lock.judge_id });
 	return c.json({ ok: true });
 });
 
