@@ -25,7 +25,8 @@ function Console({ signOut }: { signOut: () => void }) {
 	return (
 		<div className="min-h-full">
 			<PortalHeader title="Super admin" onLogout={signOut}>
-				<a className="btn-ghost" href="/api/admin/export.csv"><Download size={15} /> Export CSV</a>
+				<a className="btn-ghost" href="/api/admin/export.csv" download><Download size={15} /> Download scores</a>
+				<a className="btn-ghost" href="/api/admin/teams.csv" download><Download size={15} /> Download team details</a>
 			</PortalHeader>
 			<div className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
 				<nav className="mb-6 flex flex-wrap gap-1 border-b border-line" aria-label="Admin sections">

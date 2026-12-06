@@ -288,16 +288,74 @@ admin.get("/documents/:id", async (c) => {
 	return new Response(obj.body, { headers: { "content-type": doc.content_type, "content-disposition": `attachment; filename="${doc.filename}"`, "cache-control": "private, no-store" } });
 });
 
+/** CSV cell: quoted, and formula-like values neutralised so Excel/Sheets can't execute them. */
+const csvCell = (v: unknown) => {
+	let t = String(v ?? "");
+	if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+	return `"${t.replace(/"/g, '""')}"`;
+};
+const csvResponse = (rows: unknown[][], filename: string) =>
+	new Response("\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n"), {
+		headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${filename}"`, "cache-control": "no-store" },
+	});
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
+
+/** Scores: ranked by total, then automated. Includes each PR-rubric criterion averaged over judges. */
 admin.get("/export.csv", async (c) => {
 	const scores = await computeScores(c.env);
-	const teams = await c.env.DB.prepare("SELECT id, code, name, repo FROM teams ORDER BY code").all<{ id: string; code: string; name: string; repo: string | null }>();
-	const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-	const lines = [["team_code", "team_name", "repo", "automated_40", "document_10", "judge_50", "total_100", "judges"].join(",")];
-	for (const t of teams.results) {
-		const s = scores.get(t.id)!;
-		lines.push([t.code, t.name, t.repo, s.automated, s.document, s.judge, s.total, s.judgeCount].map(esc).join(","));
+	const [teams, rubric] = await c.env.DB.batch([
+		c.env.DB.prepare("SELECT id, code, name, repo FROM teams ORDER BY code"),
+		c.env.DB.prepare(
+			`SELECT m.team_id, AVG(m.new_features) nf, AVG(m.relevance) rel, AVG(m.ui_ux) ux, AVG(m.security) sec, AVG(m.presentation) pres
+			 FROM pr_marks m JOIN judges j ON j.id = m.judge_id AND j.revoked = 0 WHERE m.submitted = 1 GROUP BY m.team_id`,
+		),
+	]);
+	const r1 = (v: number | null | undefined) => (v === null || v === undefined ? "" : Math.round(v * 10) / 10);
+	const crit = new Map((rubric!.results as Record<string, number>[]).map((r) => [String(r.team_id), r]));
+	const list = (teams!.results as { id: string; code: string; name: string; repo: string | null }[]).map((t) => ({ t, s: scores.get(t.id)! }));
+	const key = (x: (typeof list)[number]) => [x.s.total ?? -1, x.s.automated ?? -1];
+	list.sort((a, b) => key(b)[0]! - key(a)[0]! || key(b)[1]! - key(a)[1]! || a.t.code.localeCompare(b.t.code));
+	const rows: unknown[][] = [[
+		"rank", "team_code", "team_name", "repo", "automated_40", "document_10", "judge_50", "total_100",
+		"new_features_25", "relevance_scalability_5", "ui_ux_10", "security_5", "presentation_5", "pr_evaluations", "document_reviews",
+	]];
+	let rank = 0, prev = "";
+	list.forEach((x, i) => {
+		const k = key(x).join("|");
+		if (x.s.total === null && x.s.automated === null) rank = 0;
+		else if (k !== prev) rank = i + 1;
+		prev = k;
+		const r = crit.get(x.t.id);
+		rows.push([rank || "", x.t.code, x.t.name, x.t.repo, x.s.automated, x.s.document, x.s.judge, x.s.total,
+			r1(r?.nf), r1(r?.rel), r1(r?.ux), r1(r?.sec), r1(r?.pres), x.s.judgeCount, x.s.documentCount]);
+	});
+	return csvResponse(rows, `doomforge-scores-${stamp()}.csv`);
+});
+
+/** Team details: who is on each team and what they submitted. */
+admin.get("/teams.csv", async (c) => {
+	const rows = await c.env.DB.prepare(
+		`SELECT t.code, t.name, t.repo, t.lead_name, t.lead_email, t.created_at,
+		   (SELECT login FROM github_members g WHERE g.team_id = t.id AND g.role = 'lead' LIMIT 1) AS lead_github,
+		   (SELECT GROUP_CONCAT(login, ' ') FROM github_members g WHERE g.team_id = t.id AND g.role = 'member') AS member_githubs,
+		   (SELECT COUNT(*) FROM github_members g WHERE g.team_id = t.id) AS github_accounts,
+		   f.pr_number, p.url AS pr_url, f.head_sha, f.submitted_at,
+		   (SELECT filename FROM documents d WHERE d.team_id = t.id ORDER BY version DESC LIMIT 1) AS document,
+		   (SELECT MAX(version) FROM documents d WHERE d.team_id = t.id) AS document_version
+		 FROM teams t
+		 LEFT JOIN final_submissions f ON f.team_id = t.id
+		 LEFT JOIN pull_requests p ON p.repo = f.repo AND p.number = f.pr_number
+		 ORDER BY t.code`,
+	).all<Record<string, unknown>>();
+	const out: unknown[][] = [[
+		"team_code", "team_name", "repo", "lead_name", "lead_email", "lead_github", "member_githubs", "github_accounts_linked",
+		"final_pr", "final_pr_url", "final_commit", "final_submitted_at", "document", "document_version", "registered_at",
+	]];
+	for (const r of rows.results) {
+		out.push([r.code, r.name, r.repo, r.lead_name, r.lead_email, r.lead_github, r.member_githubs, r.github_accounts,
+			r.pr_number, r.pr_url, r.head_sha, r.submitted_at, r.document, r.document_version, r.created_at]);
 	}
-	return new Response(lines.join("\n"), { headers: { "content-type": "text/csv", "content-disposition": 'attachment; filename="doomforge-scores.csv"' } });
+	return csvResponse(out, `doomforge-teams-${stamp()}.csv`);
 });
 
 export function parseCsv(text: string): string[][] {
