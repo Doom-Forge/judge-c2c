@@ -1,5 +1,5 @@
-import { CheckCircle2, ExternalLink, FileText, GitPullRequest, Lock, Play, Save, UserCheck } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { CheckCircle2, ExternalLink, FileText, GitPullRequest, Lock, Play, RefreshCw, Save, UserCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PortalHeader, TokenGate } from "../components/token-gate";
 import { Alert, Chip, Empty, Section, Spinner, Stat, StatusChip } from "../components/ui";
 import { api, fmtBytes, fmtDate, fmtScore } from "../lib/api";
@@ -8,8 +8,9 @@ type Task = "pr" | "doc";
 type Criterion = { key: "new_features" | "relevance" | "ui_ux" | "security" | "presentation"; field: "newFeatures" | "relevance" | "uiUx" | "security" | "presentation"; label: string; max: number };
 type TeamRow = {
 	id: string; code: string; name: string; repo: string | null; pr_number: number | null; documents: number; automated: number | null;
-	pr_submitted: number | null; pr_started: number; pr_reviews: number; pr_locked_by_me: number | null; pr_locked_by: string | null;
-	doc_submitted: number | null; doc_started: number; doc_reviews: number; doc_locked_by_me: number | null; doc_locked_by: string | null;
+	pr_submitted: number | null; pr_reviews: number; pr_locked_by_me: number | null;
+	doc_submitted: number | null; doc_reviews: number; doc_locked_by_me: number | null;
+	owned_by_me: number | null; owned_by: string | null;
 };
 type PrMarks = { new_features: number | null; relevance: number | null; ui_ux: number | null; security: number | null; presentation: number | null; remarks: string; submitted: number; updated_at: string } | null;
 type DocMarks = { score: number | null; remarks: string; submitted: number; updated_at: string } | null;
@@ -36,9 +37,32 @@ export function JudgePage() {
 function JudgeWorkspace({ signOut }: { signOut: () => void }) {
 	const [list, setList] = useState<List | null>(null);
 	const [selected, setSelected] = useState<string | null>(null);
+	const [claimVersion, setClaimVersion] = useState(0);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
-	const load = useCallback(() => api<List>("/judge/teams").then(setList), []);
+	const panelRef = useRef<HTMLElement>(null);
+	const pendingReveal = useRef(false);
+	// After the judge picks a team, bring its review panel into view once its details have rendered
+	// (a long list on desktop, or the stacked layout on mobile, can leave it off-screen).
+	const revealPanel = useCallback(() => {
+		if (!pendingReveal.current) return;
+		pendingReveal.current = false;
+		const el = panelRef.current;
+		if (!el) return;
+		const top = el.getBoundingClientRect().top;
+		if (top < 0 || top > window.innerHeight * 0.4) el.scrollIntoView({ block: "start" });
+	}, []);
+	const open = (teamId: string) => { pendingReveal.current = true; if (teamId === selected) revealPanel(); else setSelected(teamId); };
+	const [listError, setListError] = useState<string | null>(null);
+	// Failures never throw out of here: the panel shows the error with a Retry button, and the 20 s refresh keeps trying.
+	const load = useCallback(async () => {
+		try {
+			setList(await api<List>("/judge/teams"));
+			setListError(null);
+		} catch (e) {
+			setListError(e instanceof Error ? e.message : "Could not load the team list.");
+		}
+	}, []);
 	useEffect(() => {
 		void load();
 		const t = setInterval(() => void load(), 20_000); // keep lock status fresh
@@ -51,17 +75,22 @@ function JudgeWorkspace({ signOut }: { signOut: () => void }) {
 
 	const claim = async (t: TeamRow, task: Task) => {
 		setError(null); setBusy(`${t.id}:${task}`);
-		try { await api(`/judge/teams/${t.id}/claim`, { method: "POST", json: { task } }); setSelected(t.id); await load(); }
+		try {
+			await api(`/judge/teams/${t.id}/claim`, { method: "POST", json: { task } });
+			open(t.id);
+			setClaimVersion((version) => version + 1);
+			await load();
+		}
 		catch (e) { setError(e instanceof Error ? e.message : "Could not start this."); await load(); }
 		finally { setBusy(null); }
 	};
 
 	const taskState = (t: TeamRow, task: Task) => {
-		const p = task === "pr" ? { sub: t.pr_submitted, me: t.pr_locked_by_me, by: t.pr_locked_by, available: Boolean(t.pr_number), holding: Boolean(myPr) }
-			: { sub: t.doc_submitted, me: t.doc_locked_by_me, by: t.doc_locked_by, available: t.documents > 0, holding: Boolean(myDoc) };
+		const p = task === "pr" ? { sub: t.pr_submitted, me: t.pr_locked_by_me, available: Boolean(t.pr_number), holding: Boolean(myPr) }
+			: { sub: t.doc_submitted, me: t.doc_locked_by_me, available: t.documents > 0, holding: Boolean(myDoc) };
+		if (t.owned_by) return { chip: <Chip tone="warn"><Lock size={11} /> {t.owned_by}</Chip>, canClaim: false };
 		if (p.sub) return { chip: <Chip tone="ok"><CheckCircle2 size={11} /> Marked</Chip>, canClaim: false };
 		if (p.me) return { chip: <Chip tone="forge"><UserCheck size={11} /> You</Chip>, canClaim: false };
-		if (p.by) return { chip: <Chip tone="warn"><Lock size={11} /> {p.by}</Chip>, canClaim: false };
 		if (!p.available) return { chip: <Chip tone="muted">{task === "pr" ? "No final PR" : "No document"}</Chip>, canClaim: false };
 		return { chip: <Chip tone="muted">Open</Chip>, canClaim: !p.holding };
 	};
@@ -70,19 +99,25 @@ function JudgeWorkspace({ signOut }: { signOut: () => void }) {
 		<div className="min-h-full">
 			<PortalHeader title="Judge" onLogout={signOut}><span className="hidden text-sm text-muted sm:inline">{list?.judge?.name}</span></PortalHeader>
 			<div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-8 lg:grid-cols-[380px_1fr]">
-				<aside className="card h-fit p-3">
+				<aside className="card h-fit p-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
 					<div className="px-2 py-2 text-xs font-medium uppercase tracking-wide text-muted">Teams</div>
-					<p className="px-2 pb-3 text-xs text-muted">PR evaluation and document review are separate tasks. Start one, and it stays locked to you until you submit final marks. You can hold one PR evaluation and one document review at a time.</p>
+					<p className="px-2 pb-3 text-xs text-muted">Claim either review to take both reviews for the team. Submit PR and document marks separately.</p>
 					{error && <div className="px-2 pb-3"><Alert>{error}</Alert></div>}
-					{!list ? <Spinner /> : list.teams.length === 0 ? <Empty>No team has a final PR or a document yet.</Empty> : (
+					{listError && (
+						<div className="space-y-2 px-2 pb-3">
+							<Alert>{list ? `Could not refresh the list: ${listError}` : listError}</Alert>
+							<button className="btn-ghost text-xs" onClick={() => void load()}><RefreshCw size={13} /> Retry</button>
+						</div>
+					)}
+					{!list ? (listError ? null : <Spinner />) : list.teams.length === 0 ? <Empty>No team has a final PR or a document yet.</Empty> : (
 						<ul className="space-y-1">
 							{list.teams.map((t) => {
 								const pr = taskState(t, "pr");
 								const doc = taskState(t, "doc");
-								const canOpen = Boolean(t.pr_locked_by_me || t.doc_locked_by_me || t.pr_started || t.doc_started);
+								const canOpen = Boolean(t.owned_by_me);
 								return (
 									<li key={t.id} className={`rounded-lg px-3 py-2.5 transition ${selected === t.id ? "bg-forge-soft" : "hover:bg-raised"}`}>
-										<button disabled={!canOpen} onClick={() => setSelected(t.id)} className="w-full min-w-0 text-left disabled:cursor-default">
+										<button disabled={!canOpen} onClick={() => open(t.id)} className="w-full min-w-0 text-left disabled:cursor-default">
 											<span className="block truncate font-medium">{t.name}</span>
 											<span className="mt-0.5 block text-xs text-muted">{t.code} · {t.repo ?? "no repo"}{t.pr_number ? ` · PR #${t.pr_number}` : ""}</span>
 										</button>
@@ -100,7 +135,7 @@ function JudgeWorkspace({ signOut }: { signOut: () => void }) {
 						</ul>
 					)}
 				</aside>
-				<main>{selected ? <TeamReview key={selected} teamId={selected} onSaved={load} /> : <Empty>Start a PR evaluation or a document review from the list.</Empty>}</main>
+				<main ref={panelRef} className="min-w-0 scroll-mt-20">{selected ? <TeamReview key={selected} teamId={selected} claimVersion={claimVersion} onSaved={load} onReady={revealPanel} /> : <Empty>Start a PR evaluation or a document review from the list.</Empty>}</main>
 			</div>
 		</div>
 	);
@@ -118,15 +153,35 @@ function TaskCell({ label, reviews, chip, children }: { label: string; reviews: 
 
 const num = (v: string) => (v.trim() === "" ? null : Number(v));
 
-function TeamReview({ teamId, onSaved }: { teamId: string; onSaved: () => void }) {
+function TeamReview({ teamId, claimVersion, onSaved, onReady }: { teamId: string; claimVersion: number; onSaved: () => void; onReady: () => void }) {
 	const [d, setD] = useState<Detail | null>(null);
-	const load = useCallback(async () => setD(await api<Detail>(`/judge/teams/${teamId}`)), [teamId]);
-	useEffect(() => { void load(); }, [load]);
-	if (!d) return <Spinner />;
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const seq = useRef(0);
+	// Only the newest request may update the panel, so a slow older response can't hide a form that a claim just unlocked.
+	const load = useCallback(async () => {
+		const mine = ++seq.current;
+		setLoadError(null);
+		try {
+			const next = await api<Detail>(`/judge/teams/${teamId}`);
+			if (mine === seq.current) setD(next);
+		} catch (e) {
+			if (mine === seq.current) setLoadError(e instanceof Error ? e.message : "Could not load this team.");
+		}
+	}, [teamId]);
+	useEffect(() => { void load(); }, [load, claimVersion]);
+	useEffect(() => { if (d || loadError) onReady(); }, [d, loadError, onReady]);
+	const retry = (
+		<div className="card space-y-3 p-5">
+			<Alert>{loadError}</Alert>
+			<button className="btn-ghost" onClick={() => void load()}><RefreshCw size={15} /> Retry</button>
+		</div>
+	);
+	if (!d) return loadError ? retry : <Spinner />;
 	const refresh = async () => { await load(); onSaved(); };
 
 	return (
 		<div className="space-y-6">
+			{loadError && retry}
 			<div><p className="text-sm text-muted">{d.team.code} · <span className="font-mono">{d.team.repo}</span></p><h1 className="text-2xl font-semibold tracking-tight">{d.team.name}</h1></div>
 
 			<div className="grid gap-4 sm:grid-cols-3">
@@ -152,7 +207,7 @@ function PrEvaluation({ d, teamId, onDone }: { d: Detail; teamId: string; onDone
 		setMsg(null);
 		try {
 			await api(`/judge/teams/${teamId}/pr-marks`, { method: "PUT", json: { ...Object.fromEntries(d.rubric.map((r) => [r.field, num(vals[r.field] ?? "")])), remarks, submit } });
-			setMsg({ tone: "ok", text: submit ? "PR evaluation submitted. The PR is released and you can pick the next one." : "Draft saved." });
+			setMsg({ tone: "ok", text: submit ? "PR evaluation submitted." : "Draft saved." });
 			await onDone();
 		} catch (e) { setMsg({ tone: "bad", text: e instanceof Error ? e.message : "Failed" }); }
 	};
@@ -203,7 +258,7 @@ function DocumentReview({ d, teamId, onDone }: { d: Detail; teamId: string; onDo
 		setMsg(null);
 		try {
 			await api(`/judge/teams/${teamId}/doc-marks`, { method: "PUT", json: { score: num(score), remarks, submit } });
-			setMsg({ tone: "ok", text: submit ? "Document review submitted. You can pick the next document." : "Draft saved." });
+			setMsg({ tone: "ok", text: submit ? "Document review submitted." : "Draft saved." });
 			await onDone();
 		} catch (e) { setMsg({ tone: "bad", text: e instanceof Error ? e.message : "Failed" }); }
 	};

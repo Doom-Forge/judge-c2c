@@ -8,7 +8,8 @@ import { api, fmtDate, fmtScore } from "../lib/api";
 type Score = { automated: number | null; automatedOverridden: boolean; document: number | null; documentOverridden: boolean; judge: number | null; judgeOverridden: boolean; judgeCount: number; total: number | null };
 type Team = { id: string; code: string; name: string; lead_name: string; lead_email: string; repo: string | null; github_members: number; prs: number; documents: number; final_pr: number | null; final_sha: string | null; eval_status: string | null; score: Score };
 type Judge = { id: string; name: string; revoked: number; created_at: string };
-type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; locks: { team_id: string; task: "pr" | "doc"; judge_id: string; judge: string; locked_at: number }[] };
+type ReviewOwner = { team_id: string; judge_id: string; judge: string; claimed_at: number; pr_done: number; doc_done: number };
+type Overview = { repos: string[]; settings: Record<string, boolean>; teams: Team[]; judges: Judge[]; reviewOwners: ReviewOwner[] };
 
 const TABS = ["Leaderboard", "Teams", "Judges", "Team leads", "Settings", "GitHub App"] as const;
 
@@ -319,14 +320,15 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 	const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const teamName = (id: string) => data.teams.find((t) => t.id === id);
+	const inProgress = data.reviewOwners.filter((owner) => !(owner.pr_done && owner.doc_done));
 
 	const create = async (e: FormEvent) => {
 		e.preventDefault(); setError(null);
 		try { const r = await api<{ name: string; token: string }>("/admin/judges", { method: "POST", json: { name } }); setIssued(r); setName(""); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
 	};
-	const release = async (teamId: string, task: "pr" | "doc") => {
+	const release = async (teamId: string) => {
 		setError(null);
-		try { await api(`/admin/locks/${teamId}/release?task=${task}`, { method: "POST" }); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
+		try { await api(`/admin/locks/${teamId}/release`, { method: "POST" }); reload(); } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
 	};
 
 	return (
@@ -340,10 +342,10 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 					{data.judges.length ? (
 						<ul className="divide-y divide-line text-sm">
 							{data.judges.map((j) => {
-								const held = data.locks.filter((l) => l.judge_id === j.id);
+							const held = inProgress.filter((owner) => owner.judge_id === j.id);
 								return (
 									<li key={j.id} className="flex items-center justify-between gap-2 py-2.5">
-										<span>{j.name} <span className="text-xs text-muted">· {held.length ? held.map((l) => `${l.task === "pr" ? "PR" : "document"} of ${teamName(l.team_id)?.code ?? "a team"}`).join(", ") : "idle"}</span></span>
+									<span>{j.name} <span className="text-xs text-muted">· {held.length ? held.map((owner) => teamName(owner.team_id)?.code ?? "a team").join(", ") : "idle"}</span></span>
 										{j.revoked ? <Chip tone="bad">revoked</Chip> : <button className="text-xs text-bad hover:underline" onClick={async () => { await api(`/admin/judges/${j.id}/revoke`, { method: "POST" }); reload(); }}>Revoke</button>}
 									</li>
 								);
@@ -352,16 +354,17 @@ function Judges({ data, reload }: { data: Overview; reload: () => void }) {
 					) : <Empty>No judges yet.</Empty>}
 				</Section>
 			</div>
-			<Section title="Teams under review" subtitle="Judges pick work themselves. PR evaluations and document reviews are locked separately, each until the judge submits final marks. Release a lock if a judge can't finish; their draft is kept.">
+			<Section title="Teams under review" subtitle="One judge owns both reviews. You can release the team before either review is submitted. Drafts are kept.">
 				{error && <div className="mb-3"><Alert>{error}</Alert></div>}
-				{data.locks.length ? (
+				{inProgress.length ? (
 					<ul className="divide-y divide-line text-sm">
-						{data.locks.map((l) => {
-							const t = teamName(l.team_id);
+						{inProgress.map((owner) => {
+							const t = teamName(owner.team_id);
 							return (
-								<li key={`${l.team_id}-${l.task}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-									<span><Chip tone={l.task === "pr" ? "forge" : "muted"}>{l.task === "pr" ? "PR evaluation" : "Document"}</Chip> <b>{t?.code}</b> {t?.name} <span className="text-muted">→ {l.judge}</span> <span className="text-xs text-muted">since {new Date(l.locked_at).toLocaleString()}</span></span>
-									<button className="btn-ghost text-xs" onClick={() => release(l.team_id, l.task)}><Unlock size={13} /> Release</button>
+								<li key={owner.team_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+									<span><b>{t?.code}</b> {t?.name} <span className="text-muted">→ {owner.judge}</span> <span className="text-xs text-muted">since {new Date(owner.claimed_at).toLocaleString()}</span></span>
+									{owner.pr_done || owner.doc_done ? <Chip tone="ok">{owner.pr_done ? "PR submitted" : "Document submitted"}</Chip> :
+										<button className="btn-ghost text-xs" onClick={() => release(owner.team_id)}><Unlock size={13} /> Release team</button>}
 								</li>
 							);
 						})}
