@@ -21,7 +21,9 @@ export const auth = new Hono<AppEnv>();
 // Brute-force protection per client IP (Cloudflare Rate Limiting bindings).
 auth.use("/otp/*", rateLimit("RL_AUTH", "otp"));
 auth.use("/join", rateLimit("RL_AUTH", "join"));
-auth.use("/judge", rateLimit("RL_LOGIN", "judge"));
+// Judge tokens are 192-bit random, so guessing is not a risk; the limit only has to let a whole
+// panel on one shared Wi-Fi address sign in together, typos included.
+auth.use("/judge", rateLimit("RL_JUDGE_LOGIN", "judge"));
 auth.use("/admin", rateLimit("RL_LOGIN", "admin"));
 
 auth.post("/otp/request", async (c) => {

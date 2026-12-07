@@ -25,6 +25,7 @@ export interface Env {
 	/** Rate limiters (optional so local dev without them still works). */
 	RL_AUTH?: RateLimit;
 	RL_LOGIN?: RateLimit;
+	RL_JUDGE_LOGIN?: RateLimit;
 	RL_API?: RateLimit;
 	RL_WRITE?: RateLimit;
 	RL_HOOK?: RateLimit;

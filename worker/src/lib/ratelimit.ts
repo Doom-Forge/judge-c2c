@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv, Env } from "../env";
 
 /** Rate-limit bindings declared in wrangler.jsonc (Cloudflare Workers Rate Limiting). */
-type Limiter = "RL_AUTH" | "RL_LOGIN" | "RL_API" | "RL_WRITE" | "RL_HOOK";
+type Limiter = "RL_AUTH" | "RL_LOGIN" | "RL_JUDGE_LOGIN" | "RL_API" | "RL_WRITE" | "RL_HOOK";
 
 export const clientIp = (c: Context<AppEnv>) => c.req.header("cf-connecting-ip") ?? "local";
 
