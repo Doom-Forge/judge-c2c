@@ -18,7 +18,9 @@ const email = z.string().trim().toLowerCase().email().max(254);
 
 export const auth = new Hono<AppEnv>();
 
-// Brute-force protection per client IP (Cloudflare Rate Limiting bindings).
+// Limits per client IP (Cloudflare Rate Limiting bindings). They are generous because a whole campus can share
+// one address; brute force is stopped elsewhere: a code dies after 5 wrong tries, one code per email per minute,
+// and invite links are 256-bit random.
 auth.use("/otp/*", rateLimit("RL_AUTH", "otp"));
 auth.use("/join", rateLimit("RL_AUTH", "join"));
 // Judge tokens are 192-bit random, so guessing is not a risk; the limit only has to let a whole

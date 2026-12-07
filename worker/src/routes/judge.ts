@@ -53,7 +53,7 @@ judge.get("/teams", async (c) => {
 		 LEFT JOIN team_review_owners o ON o.team_id = t.id
 		 LEFT JOIN judges jo ON jo.id = o.judge_id
 		 WHERE f.team_id IS NOT NULL OR EXISTS (SELECT 1 FROM documents d WHERE d.team_id = t.id)
-		 ORDER BY t.code`,
+		 ORDER BY length(t.code), t.code`,
 	)
 		.bind(judgeId)
 		.all();

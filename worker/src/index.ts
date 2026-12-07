@@ -19,7 +19,9 @@ app.use("*", secureHeaders());
 app.use("/api/*", async (c, next) => {
 	if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !c.req.path.startsWith("/api/internal/")) {
 		const origin = c.req.header("origin");
-		if (origin && new URL(origin).host !== new URL(c.req.url).host) return c.json({ error: "BAD_ORIGIN" }, 403);
+		let sameSite = true;
+		try { sameSite = !origin || new URL(origin).host === new URL(c.req.url).host; } catch { sameSite = false; } // e.g. "Origin: null"
+		if (!sameSite) return c.json({ error: "BAD_ORIGIN" }, 403);
 	}
 	await next();
 });
@@ -28,6 +30,9 @@ app.use("/api/*", async (c, next) => {
 // The scorer callback (/api/internal) is authenticated with its own token and never limited.
 app.use("/api/*", async (c, next) => {
 	if (c.req.path.startsWith("/api/internal/")) return next();
+	// Sign-in routes have their own limits (routes/auth.ts). Before sign-in everyone on a campus Wi-Fi
+	// shares one address, so they must not also share this general budget.
+	if (c.req.path.startsWith("/api/auth/")) return next();
 	// Signed-in users are limited per session, not per IP: whole teams sit behind one
 	// college Wi-Fi address and must never block each other at the deadline.
 	const sess = getCookie(c, "df_session");

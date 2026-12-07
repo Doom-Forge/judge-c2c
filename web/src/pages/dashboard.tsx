@@ -336,12 +336,13 @@ function DocumentUpload({ data, onDone }: { data: TeamData; onDone: () => void }
 	};
 	return (
 		<Section title="Analysis document" subtitle="Your findings, proposed fixes and feature ideas. PDF or DOCX, up to 2 MB. Judges mark it out of 10. Uploading again replaces the current version; history is kept.">
-			<form onSubmit={upload} className="flex flex-wrap items-center gap-3">
+			{!data.submissionsOpen && <div className="mb-3"><Alert tone="warn">Submissions are closed. The document can no longer be changed.</Alert></div>}
+			{data.submissionsOpen && data.role === "lead" && <form onSubmit={upload} className="flex flex-wrap items-center gap-3">
 				<label className="btn-ghost cursor-pointer"><Upload size={15} /> {file ? file.name : "Choose file"}
 					<input type="file" accept=".pdf,.docx" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
 				</label>
 				<button className="btn-primary" disabled={!file || busy}>{busy ? "Uploading…" : data.documents.length ? "Replace document" : "Upload"}</button>
-			</form>
+			</form>}
 			{msg && <div className="mt-3"><Alert tone={msg.tone}>{msg.text}</Alert></div>}
 			<h3 className="display mt-6 text-sm text-steel">Versions</h3>
 			{data.documents.length ? (

@@ -23,7 +23,7 @@ admin.get("/overview", async (c) => {
 			  (SELECT COUNT(*) FROM documents d WHERE d.team_id = t.id) AS documents,
 			  f.pr_number AS final_pr, f.head_sha AS final_sha,
 			  (SELECT status FROM evaluations e WHERE e.team_id = t.id ORDER BY attempt DESC LIMIT 1) AS eval_status
-			 FROM teams t LEFT JOIN final_submissions f ON f.team_id = t.id ORDER BY t.code`,
+			 FROM teams t LEFT JOIN final_submissions f ON f.team_id = t.id ORDER BY length(t.code), t.code`,
 		),
 		c.env.DB.prepare("SELECT key, value FROM settings"),
 		c.env.DB.prepare("SELECT id, name, revoked, created_at FROM judges ORDER BY created_at"),
@@ -187,9 +187,26 @@ admin.patch("/teams/:id", async (c) => {
 	const parsed = z.object({ repo: z.enum(repos(c.env) as [string, ...string[]]).nullable().optional(), name: z.string().min(1).max(120).optional(), leadEmail: z.string().email().optional() }).safeParse(await body(c));
 	if (!parsed.success) return c.json({ error: "Invalid change." }, 400);
 	const d = parsed.data;
-	if (d.repo !== undefined) await c.env.DB.prepare("UPDATE teams SET repo = ? WHERE id = ?").bind(d.repo, c.req.param("id")).run();
-	if (d.name) await c.env.DB.prepare("UPDATE teams SET name = ? WHERE id = ?").bind(d.name, c.req.param("id")).run();
-	if (d.leadEmail) await c.env.DB.prepare("UPDATE teams SET lead_email = ? WHERE id = ?").bind(d.leadEmail.toLowerCase(), c.req.param("id")).run();
+	const id = c.req.param("id");
+	const current = await c.env.DB.prepare("SELECT lead_email FROM teams WHERE id = ?").bind(id).first<{ lead_email: string }>();
+	if (!current) return c.json({ error: "Team not found." }, 404);
+	const newEmail = d.leadEmail?.trim().toLowerCase();
+	if (newEmail && newEmail !== current.lead_email.toLowerCase()) {
+		const clash = await c.env.DB.prepare("SELECT code FROM teams WHERE lead_email = ? AND id != ?").bind(newEmail, id).first<{ code: string }>();
+		if (clash) return c.json({ error: `That email is already the lead of team ${clash.code}.` }, 409);
+	}
+	if (d.repo !== undefined) await c.env.DB.prepare("UPDATE teams SET repo = ? WHERE id = ?").bind(d.repo, id).run();
+	if (d.name) await c.env.DB.prepare("UPDATE teams SET name = ? WHERE id = ?").bind(d.name, id).run();
+	if (newEmail && newEmail !== current.lead_email.toLowerCase()) {
+		// A new lead: the previous lead is signed out and their GitHub account stays on the team as a member,
+		// so the new lead connects their own GitHub before submitting.
+		await c.env.DB.batch([
+			c.env.DB.prepare("UPDATE teams SET lead_email = ? WHERE id = ?").bind(newEmail, id),
+			c.env.DB.prepare("DELETE FROM sessions WHERE team_id = ? AND kind = 'lead'").bind(id),
+			c.env.DB.prepare("UPDATE github_members SET role = 'member' WHERE team_id = ? AND role = 'lead'").bind(id),
+			c.env.DB.prepare("DELETE FROM otp_codes WHERE email = ?").bind(current.lead_email.toLowerCase()),
+		]);
+	}
 	await audit(c.env, "admin", "team.update", { id: c.req.param("id"), ...d });
 	return c.json({ ok: true });
 });
@@ -220,6 +237,7 @@ admin.post("/overrides", async (c) => {
 		.safeParse(await body(c));
 	if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid override (reason is required)." }, 400);
 	const o = parsed.data;
+	if (!(await c.env.DB.prepare("SELECT 1 FROM teams WHERE id = ?").bind(o.teamId).first())) return c.json({ error: "Team not found." }, 404);
 	await c.env.DB.prepare("INSERT INTO overrides (team_id, part, value, reason) VALUES (?,?,?,?)").bind(o.teamId, o.part, o.value, o.reason).run();
 	await audit(c.env, "admin", "score.override", o);
 	return c.json({ ok: true });
@@ -323,7 +341,7 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
 admin.get("/export.csv", async (c) => {
 	const scores = await computeScores(c.env);
 	const [teams, rubric] = await c.env.DB.batch([
-		c.env.DB.prepare("SELECT id, code, name, repo FROM teams ORDER BY code"),
+		c.env.DB.prepare("SELECT id, code, name, repo FROM teams ORDER BY length(code), code"),
 		c.env.DB.prepare(
 			`SELECT m.team_id, AVG(m.new_features) nf, AVG(m.relevance) rel, AVG(m.ui_ux) ux, AVG(m.security) sec, AVG(m.presentation) pres
 			 FROM pr_marks m JOIN judges j ON j.id = m.judge_id AND j.revoked = 0 WHERE m.submitted = 1 GROUP BY m.team_id`,
@@ -333,7 +351,7 @@ admin.get("/export.csv", async (c) => {
 	const crit = new Map((rubric!.results as Record<string, number>[]).map((r) => [String(r.team_id), r]));
 	const list = (teams!.results as { id: string; code: string; name: string; repo: string | null }[]).map((t) => ({ t, s: scores.get(t.id)! }));
 	const key = (x: (typeof list)[number]) => [x.s.total ?? -1, x.s.automated ?? -1];
-	list.sort((a, b) => key(b)[0]! - key(a)[0]! || key(b)[1]! - key(a)[1]! || a.t.code.localeCompare(b.t.code));
+	list.sort((a, b) => key(b)[0]! - key(a)[0]! || key(b)[1]! - key(a)[1]! || a.t.code.localeCompare(b.t.code, undefined, { numeric: true }));
 	const rows: unknown[][] = [[
 		"rank", "team_code", "team_name", "repo", "automated_40", "document_10", "judge_50", "total_100",
 		"new_features_25", "relevance_scalability_5", "ui_ux_10", "security_5", "presentation_5", "pr_evaluations", "document_reviews",
@@ -364,7 +382,7 @@ admin.get("/teams.csv", async (c) => {
 		 FROM teams t
 		 LEFT JOIN final_submissions f ON f.team_id = t.id
 		 LEFT JOIN pull_requests p ON p.repo = f.repo AND p.number = f.pr_number
-		 ORDER BY t.code`,
+		 ORDER BY length(t.code), t.code`,
 	).all<Record<string, unknown>>();
 	const out: unknown[][] = [[
 		"team_code", "team_name", "repo", "lead_name", "lead_email", "lead_github", "member_githubs", "github_accounts_linked",

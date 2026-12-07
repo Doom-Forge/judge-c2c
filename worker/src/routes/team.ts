@@ -149,6 +149,7 @@ team.post("/final", leadOnly, async (c) => {
 
 team.post("/documents", leadOnly, async (c) => {
 	const s = c.get("session");
+	if ((await setting(c.env, "submissions_open")) !== "true") return c.json({ error: "Submissions are closed. The document can no longer be changed." }, 403);
 	const form = await c.req.formData().catch(() => null);
 	const file = form?.get("file");
 	if (!(file instanceof File)) return c.json({ error: "Choose a PDF or DOCX file." }, 400);
@@ -160,14 +161,27 @@ team.post("/documents", leadOnly, async (c) => {
 	const isPdf = bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
 	const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
 	if ((ext === "pdf" && !isPdf) || (ext === "docx" && !isZip)) return c.json({ error: "The file content does not match its type." }, 400);
-	const prev = await c.env.DB.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM documents WHERE team_id = ?").bind(s.teamId).first<{ v: number }>();
 	const id = randomToken(12);
 	const key = `teams/${s.teamId}/${id}.${ext}`;
 	await c.env.DOCS.put(key, bytes, { httpMetadata: { contentType: DOC_TYPES[ext] } });
 	const filename = file.name.replace(/[^\w.\- ]+/g, "_").slice(0, 120);
-	await c.env.DB.prepare("INSERT INTO documents (id, team_id, version, filename, content_type, bytes, r2_key) VALUES (?,?,?,?,?,?,?)")
-		.bind(id, s.teamId, (prev?.v ?? 0) + 1, filename, DOC_TYPES[ext], file.size, key)
-		.run();
+	// The version is picked inside the INSERT, so uploads at the same moment get 1, 2, 3... instead of clashing.
+	// A rare clash between two replicas is retried; the stored file is removed if the row can't be written.
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await c.env.DB.prepare(
+				`INSERT INTO documents (id, team_id, version, filename, content_type, bytes, r2_key)
+				 SELECT ?1, ?2, COALESCE(MAX(version), 0) + 1, ?3, ?4, ?5, ?6 FROM documents WHERE team_id = ?2`,
+			)
+				.bind(id, s.teamId, filename, DOC_TYPES[ext], file.size, key)
+				.run();
+			break;
+		} catch (e) {
+			if (attempt < 3 && /UNIQUE/.test(String(e))) continue;
+			await c.env.DOCS.delete(key).catch(() => undefined);
+			throw e;
+		}
+	}
 	return c.json({ ok: true });
 });
 

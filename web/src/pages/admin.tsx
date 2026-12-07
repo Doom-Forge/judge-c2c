@@ -66,8 +66,8 @@ function Leaderboard({ data, reload }: { data: Overview; reload: () => void }) {
 	const max = by === "total" ? 100 : 40;
 	const value = (t: Team) => (by === "total" ? t.score.total : t.score.automated);
 	const pool = data.teams.filter((t) => repo === "all" || t.repo === repo);
-	const scored = pool.filter((t) => value(t) !== null).sort((a, b) => value(b)! - value(a)! || a.code.localeCompare(b.code));
-	const unscored = pool.filter((t) => value(t) === null).sort((a, b) => a.code.localeCompare(b.code));
+	const scored = pool.filter((t) => value(t) !== null).sort((a, b) => value(b)! - value(a)! || a.code.localeCompare(b.code, undefined, { numeric: true }));
+	const unscored = pool.filter((t) => value(t) === null).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
 	// Competition ranking: equal scores share a rank (1, 2, 2, 4).
 	const ranks: number[] = [];
 	scored.forEach((t, i) => ranks.push(i > 0 && value(t) === value(scored[i - 1]!) ? ranks[i - 1]! : i + 1));
